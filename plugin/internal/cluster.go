@@ -39,6 +39,9 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 	if !ok {
 		return nil, errors.Errorf("failed to convert mongodb atlas config for %q", input.Descriptor.Type)
 	}
+	if err := validatePasswordVersion(atlasCfg); err != nil {
+		return nil, err
+	}
 
 	// Handle resource adoption - exit early if adopting
 	if atlasCfg.Adopt {
@@ -506,6 +509,9 @@ type dbUserInput struct {
 	roles       []dbRole
 	dependency  sdk.Resource
 	suffix      string
+	// passwordVersion mirrors AtlasConfig.PasswordVersion; see
+	// dbUserPasswordResourceName for the naming contract.
+	passwordVersion int
 }
 
 type DbUserOutput struct {
@@ -522,9 +528,34 @@ func (o DbUserOutput) ToJson() string {
 	return string(res)
 }
 
+// dbUserPasswordResourceName is the Pulumi logical name of a database user's
+// generated password. Versions 0 (unset) and 1 must stay byte-for-byte the
+// historical name, or every existing stack would regenerate every password on
+// its next provision. N >= 2 appends "-v<N>", which is what makes a bump
+// create a new password and delete the previous one.
+func dbUserPasswordResourceName(projectId, username string, version int) string {
+	if version <= 1 {
+		return fmt.Sprintf("%s-%s-password", projectId, username)
+	}
+	return fmt.Sprintf("%s-%s-password-v%d", projectId, username, version)
+}
+
+// validatePasswordVersion rejects a negative passwordVersion at the entry
+// point, so a typo fails as a plain config error rather than surfacing from
+// inside an Output apply half-way through user creation.
+func validatePasswordVersion(cfg *mongodb.AtlasConfig) error {
+	if cfg != nil && cfg.PasswordVersion < 0 {
+		return errors.Errorf("mongodb-atlas: `passwordVersion` must not be negative, got %d", cfg.PasswordVersion)
+	}
+	return nil
+}
+
 func createDatabaseUser(ctx *sdk.Context, user dbUserInput, params pApi.ProvisionParams) (sdk.Output, error) {
+	if user.passwordVersion < 0 {
+		return nil, errors.Errorf("mongodb-atlas user %q: `passwordVersion` must not be negative, got %d", user.username, user.passwordVersion)
+	}
 	// Generate a random password for the MongoDB Atlas database user.
-	passwordName := fmt.Sprintf("%s-%s-password", user.projectId, user.username)
+	passwordName := dbUserPasswordResourceName(user.projectId, user.username, user.passwordVersion)
 	password, err := random.NewRandomPassword(ctx, passwordName, &random.RandomPasswordArgs{
 		Length:  sdk.Int(20),
 		Special: sdk.Bool(false),
@@ -582,11 +613,12 @@ func createDatabaseUsers(ctx *sdk.Context, cluster *mongodbatlas.Cluster, cfg *m
 
 		for _, usr := range cfg.Admins {
 			dbUser, err := createDatabaseUser(ctx, dbUserInput{
-				dependency:  cluster,
-				clusterName: clusterName,
-				projectId:   projectId,
-				dbUri:       mongoUri,
-				username:    usr,
+				dependency:      cluster,
+				clusterName:     clusterName,
+				projectId:       projectId,
+				dbUri:           mongoUri,
+				username:        usr,
+				passwordVersion: cfg.PasswordVersion,
 				roles: []dbRole{
 					{dbName: "admin", role: "readWriteAnyDatabase"},
 					{dbName: "local", role: "read"},
@@ -599,11 +631,12 @@ func createDatabaseUsers(ctx *sdk.Context, cluster *mongodbatlas.Cluster, cfg *m
 		}
 		for _, usr := range cfg.Developers {
 			dbUser, err := createDatabaseUser(ctx, dbUserInput{
-				dependency:  cluster,
-				clusterName: clusterName,
-				projectId:   projectId,
-				dbUri:       mongoUri,
-				username:    usr,
+				dependency:      cluster,
+				clusterName:     clusterName,
+				projectId:       projectId,
+				dbUri:           mongoUri,
+				username:        usr,
+				passwordVersion: cfg.PasswordVersion,
 				roles: []dbRole{
 					{dbName: "admin", role: "readAnyDatabase"},
 					{dbName: "local", role: "read"},

@@ -16,6 +16,29 @@ type AtlasConfig struct {
 	DisableDefaultPublicAccess bool `json:"disableDefaultPublicAccess,omitempty" yaml:"disableDefaultPublicAccess,omitempty"`
 	LeastPrivilegeUsers        bool `json:"leastPrivilegeUsers,omitempty" yaml:"leastPrivilegeUsers,omitempty"`
 
+	// PasswordVersion rotates the generated password of every non-scoped
+	// database user on this cluster — admins, developers and the
+	// per-consumer service users behind MONGO_PASSWORD/MONGO_URI.
+	//
+	// 0 (unset) and 1 keep the original password (Pulumi resource
+	// "<projectId>-<username>-password"); N >= 2 names it
+	// "<projectId>-<username>-password-v<N>", so bumping the number makes
+	// the next provision generate a new password and drop the previous one.
+	//
+	// The Atlas user itself is never replaced: the password is an in-place
+	// update on mongodbatlas.DatabaseUser, so the rotation is a PATCH and
+	// the user keeps its roles and scopes throughout.
+	//
+	// Rotation is staged, not atomic. Admins and developers rotate on the
+	// parent stack's next `sc provision`; each consumer's service user
+	// rotates on that consumer's next `sc deploy`, and that consumer is
+	// broken with an authentication failure in between. Bump the number
+	// once, then redeploy consumers deliberately.
+	//
+	// Does not affect peer-invoke-minted scoped users, whose lever is
+	// ScopedUserPasswordSalt.
+	PasswordVersion int `json:"passwordVersion,omitempty" yaml:"passwordVersion,omitempty"`
+
 	// OplogReaders explicitly lists consuming stack/environment identities allowed
 	// read access to local. That access exposes all databases' writes.
 	OplogReaders []string `json:"oplogReaders,omitempty" yaml:"oplogReaders,omitempty"`

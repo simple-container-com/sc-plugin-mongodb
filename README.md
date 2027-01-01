@@ -134,3 +134,37 @@ Structured config crosses older scalar-only plugin transports through the JSON
 fallback emitted by this plugin's `/api` module. Upgrade both the config module
 used by SC and the plugin binary to use CIDR and reader lists reliably. The
 legacy missing-network default requires no nested-map transport or JSON payload.
+
+## Rotating database passwords
+
+Atlas never returns a user's password, so Pulumi state is the only copy and
+rotating it in the Atlas console is pointless — the next consumer deploy PATCHes
+the stored value back. `passwordVersion` is the supported lever, mirroring
+`s3-bucket.accessKeyVersion` in sc-plugin-aws:
+
+```yaml
+passwordVersion: 2 # was unset; bump by one per rotation
+```
+
+Unset and `1` keep the historical resource name `<projectId>-<username>-password`,
+so existing stacks are byte-identical and never rotate by accident. `N >= 2` names
+it `<projectId>-<username>-password-v<N>`, so one update generates the new
+password, PATCHes the user in place — it is never deleted, and keeps its roles and
+scopes — and deletes the old password resource. Review it in `sc preview` first.
+
+It covers admins, developers and the per-consumer service users behind
+`MONGO_USER`/`MONGO_PASSWORD`/`MONGO_URI`, including the derived
+`sc-oplog-<hash>` principal. It does **not** cover peer-invoke-minted scoped
+users, whose lever is `scopedUserPasswordSalt`.
+
+**Rotation is staged, not atomic, and consumers break in between.** Export names
+are unchanged, so each consumer converges on its own next deploy:
+
+1. Bump `passwordVersion` in the parent's `server.yaml` and `sc provision` the
+   parent. Admin and developer passwords rotate now.
+2. `sc deploy` each consuming stack. That stack's service user rotates on its own
+   deploy and authenticates with the old password until then.
+
+Redeploy consumers deliberately rather than leaving the fleet half-rotated, and
+do not bump the number for a service you cannot currently deploy.
+
