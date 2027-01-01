@@ -26,6 +26,9 @@ func ClusterComputeProcessor(ctx *sdk.Context, stack api.Stack, input api.Resour
 	if !ok {
 		return nil, errors.Errorf("failed to convert mongodb config for %q", input.Descriptor.Type)
 	}
+	if err := validatePasswordVersion(mongoConfig); err != nil {
+		return nil, err
+	}
 
 	// The configured naming version is a preference, not proof of how the
 	// parent was provisioned. SC 2025.12.6 parents always used v1 cluster names.
@@ -84,6 +87,7 @@ func ClusterComputeProcessor(ctx *sdk.Context, stack api.Stack, input api.Resour
 		suffix:          suffix,
 		readOplog:       readOplog,
 		leastPrivilege:  mongoConfig.LeastPrivilegeUsers,
+		passwordVersion: mongoConfig.PasswordVersion,
 	}
 	if params.ParentStack.UsesResource {
 		if err := appendUsesResourceContext(ctx, appendContextParams); err != nil {
@@ -176,6 +180,7 @@ type appendParams struct {
 	suffix          string
 	readOplog       bool
 	leastPrivilege  bool
+	passwordVersion int
 }
 
 func appendUsesResourceContext(ctx *sdk.Context, params appendParams) error {
@@ -184,11 +189,12 @@ func appendUsesResourceContext(ctx *sdk.Context, params appendParams) error {
 	legacyUserName := params.stack.Name
 
 	dbUser, originalUser, userName, err := createServiceDatabaseUsers(ctx, dbUserInput{
-		clusterName: params.clusterName,
-		projectId:   params.projectId,
-		dbUri:       params.mongoUri,
-		username:    legacyUserName,
-		suffix:      params.suffix,
+		clusterName:     params.clusterName,
+		projectId:       params.projectId,
+		dbUri:           params.mongoUri,
+		username:        legacyUserName,
+		suffix:          params.suffix,
+		passwordVersion: params.passwordVersion,
 	}, dbName, params.provisionParams.ParentStack.StackEnv, params.readOplog, params.leastPrivilege, params.provisionParams)
 	if err != nil {
 		return errors.Wrapf(err, "failed to create service user for database %q", dbName)
@@ -240,11 +246,12 @@ func appendDependsOnResourceContext(ctx *sdk.Context, params appendParams) error
 	dbName := pApi.StackNameInEnv(ownerStackName, dbEnv)
 
 	dbUser, originalUser, userName, err := createServiceDatabaseUsers(ctx, dbUserInput{
-		clusterName: params.clusterName,
-		projectId:   params.projectId,
-		dbUri:       params.mongoUri,
-		username:    legacyUserName,
-		suffix:      params.suffix,
+		clusterName:     params.clusterName,
+		projectId:       params.projectId,
+		dbUri:           params.mongoUri,
+		username:        legacyUserName,
+		suffix:          params.suffix,
+		passwordVersion: params.passwordVersion,
 	}, dbName, params.provisionParams.ParentStack.StackEnv, params.readOplog, params.leastPrivilege, params.provisionParams)
 	if err != nil {
 		return errors.Wrapf(err, "failed to create service user for database %q", dbName)
