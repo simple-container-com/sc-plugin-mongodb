@@ -5,15 +5,17 @@ package main
 
 import (
 	"encoding/json"
+	"testing"
+
 	scpluginv1 "github.com/simple-container-com/api/pkg/plugin/proto/v1"
 	mongoApi "github.com/simple-container-com/sc-plugin-mongodb/api"
-	"testing"
 )
 
 func TestAtlasNetworkAndOplogSettingsCrossScalarTransport(t *testing.T) {
 	yes := true
 	cidrs := []string{"203.0.113.10/32"}
-	want := &mongoApi.AtlasConfig{OplogReaders: []string{"meeting/staging"}, NetworkConfig: &mongoApi.AtlasNetworkConfig{AllowAllIps: &yes, AllowCidrs: &cidrs}}
+	const roleArn = "arn:aws:iam::123456789012:role/meeting"
+	want := &mongoApi.AtlasConfig{OplogReaders: []string{"meeting/staging"}, AwsIamConsumers: map[string]string{"meeting/staging": roleArn}, NetworkConfig: &mongoApi.AtlasNetworkConfig{AllowAllIps: &yes, AllowCidrs: &cidrs}}
 	raw, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +35,7 @@ func TestAtlasNetworkAndOplogSettingsCrossScalarTransport(t *testing.T) {
 	if err := decodeInputsAs(inputs, got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.AllowsOplog("meeting", "staging") || !got.NetworkConfig.AllowsAllIPs() || got.NetworkConfig.AllowCidrs == nil || (*got.NetworkConfig.AllowCidrs)[0] != cidrs[0] {
+	if got.AwsIamRoleFor("meeting--staging", "staging") != roleArn || !got.AllowsOplog("meeting", "staging") || !got.NetworkConfig.AllowsAllIPs() || got.NetworkConfig.AllowCidrs == nil || (*got.NetworkConfig.AllowCidrs)[0] != cidrs[0] {
 		t.Fatalf("settings lost across plugin bus: %+v", got)
 	}
 }

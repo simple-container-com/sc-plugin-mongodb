@@ -29,6 +29,9 @@ func ClusterComputeProcessor(ctx *sdk.Context, stack api.Stack, input api.Resour
 	if err := validatePasswordVersion(mongoConfig); err != nil {
 		return nil, err
 	}
+	if err := mongoConfig.ValidateAwsIamConsumers(); err != nil {
+		return nil, err
+	}
 
 	// The configured naming version is a preference, not proof of how the
 	// parent was provisioned. SC 2025.12.6 parents always used v1 cluster names.
@@ -88,6 +91,11 @@ func ClusterComputeProcessor(ctx *sdk.Context, stack api.Stack, input api.Resour
 		readOplog:       readOplog,
 		leastPrivilege:  mongoConfig.LeastPrivilegeUsers,
 		passwordVersion: mongoConfig.PasswordVersion,
+		awsIamRole:      mongoConfig.AwsIamRoleFor(stack.Name, params.ParentStack.StackEnv),
+	}
+	if len(mongoConfig.AwsIamConsumers) > 0 && appendContextParams.awsIamRole == "" {
+		params.Log.Info(ctx.Context(), "%q in %q is not listed in `awsIamConsumers` of mongodb %q and keeps password authentication",
+			stack.Name, params.ParentStack.StackEnv, input.Descriptor.Name)
 	}
 	if params.ParentStack.UsesResource {
 		if err := appendUsesResourceContext(ctx, appendContextParams); err != nil {
@@ -181,12 +189,24 @@ type appendParams struct {
 	readOplog       bool
 	leastPrivilege  bool
 	passwordVersion int
+	awsIamRole      string
 }
 
 func appendUsesResourceContext(ctx *sdk.Context, params appendParams) error {
 	// set both dbname and user name to stack name
 	dbName := params.stack.Name
 	legacyUserName := params.stack.Name
+
+	if params.awsIamRole != "" {
+		return appendAwsIamContext(ctx, params, dbName, awsIamBinding{
+			export:      fmt.Sprintf("%s%s-service-user", params.clusterName, params.suffix),
+			uriEnv:      "MONGO_URI",
+			databaseEnv: "MONGO_DATABASE",
+			addTemplate: func(values map[string]string) {
+				params.collector.AddResourceTplExtension(params.input.Descriptor.Name, values)
+			},
+		})
+	}
 
 	dbUser, originalUser, userName, err := createServiceDatabaseUsers(ctx, dbUserInput{
 		clusterName:     params.clusterName,
@@ -244,6 +264,16 @@ func appendDependsOnResourceContext(ctx *sdk.Context, params appendParams) error
 	legacyUserName := fmt.Sprintf("%s--%s%s", params.stack.Name, params.dependency.Name, params.suffix)
 	dbEnv := lo.If(params.provisionParams.ParentStack.ResourceEnv != "", params.provisionParams.ParentStack.ResourceEnv).Else(params.input.StackParams.Environment)
 	dbName := pApi.StackNameInEnv(ownerStackName, dbEnv)
+
+	if params.awsIamRole != "" {
+		return appendAwsIamContext(ctx, params, dbName, awsIamBinding{
+			export: fmt.Sprintf("%s--to--%s--%s%s", params.clusterName, ownerStackName, params.dependency.Resource, params.suffix),
+			uriEnv: fmt.Sprintf("MONGO_DEP_%s_URI", ownerStackName),
+			addTemplate: func(values map[string]string) {
+				params.collector.AddDependencyTplExtension(params.dependency.Name, params.input.Descriptor.Name, values)
+			},
+		})
+	}
 
 	dbUser, originalUser, userName, err := createServiceDatabaseUsers(ctx, dbUserInput{
 		clusterName:     params.clusterName,

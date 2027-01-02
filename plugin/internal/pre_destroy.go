@@ -60,6 +60,10 @@ func DropDatabaseHook(ctx context.Context, stack api.Stack, params api.DestroyPa
 			log.Warn(ctx, "mongoDbDestroyDatabase: failed to parse service user output %q: %v", key, err)
 			continue
 		}
+		if dbUser.AuthMechanism == awsIamAuthMechanism {
+			log.Warn(ctx, "mongoDbDestroyDatabase: database %q is not dropped: its user authenticates with an IAM role that this process does not have; drop it manually", dbUser.Database)
+			continue
+		}
 		// dbName == userName: both are set to stack.Name in appendUsesResourceContext
 		dbName := dbUser.UserName
 		fullUri := AppendUserPasswordAndDBToMongoUri(dbUser.DbUri, dbUser.UserName, dbUser.Password, dbName)

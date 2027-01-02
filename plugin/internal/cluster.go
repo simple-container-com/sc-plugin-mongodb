@@ -43,6 +43,9 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 	if err := validatePasswordVersion(atlasCfg); err != nil {
 		return nil, err
 	}
+	if err := atlasCfg.ValidateAwsIamConsumers(); err != nil {
+		return nil, err
+	}
 
 	// Handle resource adoption - exit early if adopting
 	if atlasCfg.Adopt {
@@ -618,6 +621,9 @@ type DbUserOutput struct {
 	UserName string `json:"userName" yaml:"userName"`
 	Password string `json:"password" yaml:"password"`
 	DbUri    string `json:"dbUri" yaml:"dbUri"`
+	// Set only for users that authenticate with an IAM role.
+	AuthMechanism string `json:"authMechanism,omitempty" yaml:"authMechanism,omitempty"`
+	Database      string `json:"database,omitempty" yaml:"database,omitempty"`
 }
 
 func (o DbUserOutput) ToJson() string {
