@@ -104,7 +104,7 @@ type Role struct {
 // cases on the live path:
 //
 //  1. Stale users from earlier failed deploys (PreDestroy orphan-user
-//     gap — see roadmap `mongodb-exports-creds-for-predestroy`).
+//     gap).
 //  2. ComputeProcess retrying within a single deploy after a
 //     downstream failure (SC core's push-register retry loop runs
 //     the whole mint+register cycle on a 5xx from the backup service).
@@ -112,8 +112,8 @@ type Role struct {
 // With a derived password that PATCH is a no-op in effect, which is the
 // point. With a generated one it is a ROTATION, and the deploy that
 // fires it has to successfully deliver the new value or it has broken
-// the consumer — that is how forge-messenger and forge-conductor lost
-// nine hours of backups on 2026-11-25.
+// the consumer — that is how two consumer services lost nine hours of
+// backups on 2026-11-25.
 //
 // Returns the created/updated user with the password the caller gets
 // to push downstream.

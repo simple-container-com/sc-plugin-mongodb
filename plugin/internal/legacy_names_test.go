@@ -15,7 +15,7 @@ import (
 )
 
 // The names are literal expectations from SC 2025.12.6, not derived with the
-// naming helpers under test. The config reproduces alphamind-co/server.yaml's
+// naming helpers under test. The config reproduces a real parent stack's
 // mongodb resources without loading credentials or requiring Atlas/Pulumi.
 func TestClusterPreserves2025126AlphamindNames(t *testing.T) {
 	for _, tc := range []struct {

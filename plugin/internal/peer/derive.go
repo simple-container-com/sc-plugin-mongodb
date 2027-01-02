@@ -39,13 +39,12 @@ const derivedPasswordLength = 32
 // password nobody can read and the consumer holding one that no longer
 // authenticates, with no repair path short of another full deploy.
 //
-// That is not hypothetical. It cost `forge-messenger` and
-// `forge-conductor` their backups on 2026-11-25 (nine hours of
-// `(AuthenticationFailed)`) when a go-embedb replica acked the register
-// write and discarded it, and it cost six tenants their backups earlier
-// the same night when a snapshot restore rolled their tenant rows back
-// to pre-rotation passwords — a restore is a time machine pointed at
-// live credentials.
+// That is not hypothetical. It cost two consumer services their backups
+// on 2026-11-25 (nine hours of `(AuthenticationFailed)`) when a replica
+// acked the register write and discarded it, and it cost six tenants
+// their backups earlier the same night when a snapshot restore rolled
+// their tenant rows back to pre-rotation passwords — a restore is a
+// time machine pointed at live credentials.
 //
 // Deriving removes the whole failure class: every deploy PATCHes the
 // SAME value, so a lost push is harmless (the stored password still

@@ -130,7 +130,7 @@ func TestDerivePassword_ShapeIsURISafe(t *testing.T) {
 // on this input set is two consumers sharing a password.
 //
 // The delimiter cases are not hypothetical for these fields: a database
-// name is a stack name like `forge-conductor--staging`, so `-` is
+// name is a stack name, so `-` is
 // everywhere, and a username is `peer-<stack>`.
 //
 // The first version of this test only covered bare concatenation and so

@@ -161,7 +161,7 @@ func TestNoDbUserExportsWithoutOperators(t *testing.T) {
 	}
 }
 
-// Slice 1d.3 of sc-components-platform: `<cluster>-database` export when
+// The `<cluster>-database` export when
 // the operator sets `config.database:`. sc-component-backup's matcher
 // (MatchConsumerToDatabase in sc-component-backup plugin/internal/
 // scoped_user.go) resolves the per-consumer target DB via the

@@ -55,8 +55,8 @@ func rolesOf(t *testing.T, user resource.PropertyMap) map[string]string {
 }
 
 // Adoption must create the cluster-wide operator users under the SAME Pulumi
-// names the provisioning path gave them, so a stack that lost them (forge
-// `infra`, 2026-10-31) gets them back as plain creates rather than renames.
+// names the provisioning path gave them, so a stack that lost them on
+// 2026-10-31 gets them back as plain creates rather than renames.
 func TestAdoptCreatesOperatorUsers(t *testing.T) {
 	g := renderAdoptedCluster(t, adoptedConfig([]string{"vitaly"}, []string{"reader"}))
 
