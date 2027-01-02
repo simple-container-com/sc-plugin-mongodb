@@ -15,7 +15,7 @@ import (
 func TestDecodeParentInfoRoundTripsCoreJSON(t *testing.T) {
 	want := pApi.ParentInfo{
 		StackName:     "infra",
-		FullReference: "forge/infra/staging",
+		FullReference: "example-parent/infra/staging",
 		ParentEnv:     "staging",
 		StackEnv:      "staging-ru",
 	}

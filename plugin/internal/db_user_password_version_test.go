@@ -67,9 +67,9 @@ func TestDbUserPasswordResourceName(t *testing.T) {
 func renderClusterWithConfig(t *testing.T, cfg *mongoApi.AtlasConfig) mongoGraph {
 	t.Helper()
 	return renderMongoGraph(t, func(ctx *sdk.Context, params pApi.ProvisionParams, _ *compatibilityCollector) error {
-		_, err := Cluster(ctx, api.Stack{Name: "alphamind-co"}, api.ResourceInput{
+		_, err := Cluster(ctx, api.Stack{Name: "myexample-co"}, api.ResourceInput{
 			Descriptor:  &api.ResourceDescriptor{Name: "mongodb", Type: mongoApi.ResourceTypeMongodbAtlas, Config: api.Config{Config: cfg}},
-			StackParams: &api.StackParams{StackName: "alphamind-co", Environment: "prod"},
+			StackParams: &api.StackParams{StackName: "myexample-co", Environment: "prod"},
 		}, params)
 		return err
 	})
@@ -77,7 +77,7 @@ func renderClusterWithConfig(t *testing.T, cfg *mongoApi.AtlasConfig) mongoGraph
 
 func atlasConfigWithUsers(version int) *mongoApi.AtlasConfig {
 	return &mongoApi.AtlasConfig{
-		Admins: []string{"vitaly"}, Developers: []string{"backup"},
+		Admins: []string{"dbadmin"}, Developers: []string{"backup"},
 		InstanceSize: "M20", Region: "EU_CENTRAL_1", CloudProvider: "AWS",
 		PasswordVersion: version,
 	}
@@ -85,8 +85,8 @@ func atlasConfigWithUsers(version int) *mongoApi.AtlasConfig {
 
 func TestClusterPasswordVersionUnsetOrOneKeepsLegacyNames(t *testing.T) {
 	legacy := []string{
-		"alphamind-co--mongodb--prod-backup-password",
-		"alphamind-co--mongodb--prod-vitaly-password",
+		"myexample-co--mongodb--prod-backup-password",
+		"myexample-co--mongodb--prod-dbadmin-password",
 	}
 	for _, version := range []int{0, 1} {
 		got := passwordNames(renderClusterWithConfig(t, atlasConfigWithUsers(version)))
@@ -109,8 +109,8 @@ func TestClusterPasswordVersionRotatesOnlyThePassword(t *testing.T) {
 	after := renderClusterWithConfig(t, atlasConfigWithUsers(3))
 
 	wantRotated := []string{
-		"alphamind-co--mongodb--prod-backup-password-v3",
-		"alphamind-co--mongodb--prod-vitaly-password-v3",
+		"myexample-co--mongodb--prod-backup-password-v3",
+		"myexample-co--mongodb--prod-dbadmin-password-v3",
 	}
 	got := passwordNames(after)
 	if len(got) != len(wantRotated) {
@@ -140,7 +140,7 @@ func TestClusterPasswordVersionRotatesOnlyThePassword(t *testing.T) {
 func TestPasswordVersionKeepsExportNames(t *testing.T) {
 	cfg := func(version int) *mongoApi.AtlasConfig {
 		return &mongoApi.AtlasConfig{
-			Admins: []string{"vitaly"}, Developers: []string{"backup"},
+			Admins: []string{"dbadmin"}, Developers: []string{"backup"},
 			InstanceSize: "M20", Region: "EU_CENTRAL_1", CloudProvider: "AWS",
 			PasswordVersion: version,
 		}
@@ -156,9 +156,9 @@ func TestPasswordVersionKeepsExportNames(t *testing.T) {
 
 func TestNegativePasswordVersionRejected(t *testing.T) {
 	cfg := atlasConfigWithUsers(-1)
-	_, err := Cluster(nil, api.Stack{Name: "alphamind-co"}, api.ResourceInput{
+	_, err := Cluster(nil, api.Stack{Name: "myexample-co"}, api.ResourceInput{
 		Descriptor:  &api.ResourceDescriptor{Name: "mongodb", Type: mongoApi.ResourceTypeMongodbAtlas, Config: api.Config{Config: cfg}},
-		StackParams: &api.StackParams{StackName: "alphamind-co", Environment: "prod"},
+		StackParams: &api.StackParams{StackName: "myexample-co", Environment: "prod"},
 	}, pApi.ProvisionParams{})
 	if err == nil {
 		t.Fatal("negative passwordVersion accepted")

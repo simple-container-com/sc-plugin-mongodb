@@ -12,9 +12,9 @@ import (
 const (
 	tSalt    = "a-registry-salt-at-least-as-long-as-a-real-one"
 	tCluster = "mongodb"
-	tProject = "697a574e90d5387e4a889f5f"
-	tDB      = "forge-conductor--staging"
-	tUser    = "peer-forge-conductor--staging"
+	tProject = "aaaaaaaaaaaaaaaaaaaaaaaa"
+	tDB      = "consumer-app--staging"
+	tUser    = "peer-consumer-app--staging"
 )
 
 // TestDerivePassword_StableAcrossDeploys is the whole point of the
@@ -54,8 +54,8 @@ func TestDerivePassword_DistinctPerIdentityField(t *testing.T) {
 	}{
 		{"cluster", "smoke-mongo", tProject, tDB, tUser},
 		{"project", tCluster, "000000000000000000000000", tDB, tUser},
-		{"database", tCluster, tProject, "forge-messenger--staging", tUser},
-		{"username", tCluster, tProject, tDB, "peer-forge-messenger--staging"},
+		{"database", tCluster, tProject, "other-app--staging", tUser},
+		{"username", tCluster, tProject, tDB, "peer-other-app--staging"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := DerivePassword(tSalt, tc.cluster, tc.project, tc.database, tc.username)
@@ -95,7 +95,7 @@ func TestDerivePassword_ShapeIsURISafe(t *testing.T) {
 	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 
 	// Several identities, so this is not one lucky hash.
-	for _, user := range []string{tUser, "peer-forge-messenger--staging", "peer-a", strings.Repeat("u", 100)} {
+	for _, user := range []string{tUser, "peer-other-app--staging", "peer-a", strings.Repeat("u", 100)} {
 		pw, err := DerivePassword(tSalt, tCluster, tProject, tDB, user)
 		if err != nil {
 			t.Fatalf("derive(%s): %v", user, err)
@@ -130,7 +130,7 @@ func TestDerivePassword_ShapeIsURISafe(t *testing.T) {
 // on this input set is two consumers sharing a password.
 //
 // The delimiter cases are not hypothetical for these fields: a database
-// name is a stack name like `forge-conductor--staging`, so `-` is
+// name is a stack name, so `-` is
 // everywhere, and a username is `peer-<stack>`.
 //
 // The first version of this test only covered bare concatenation and so
@@ -181,8 +181,8 @@ func TestDerivePassword_FieldBoundariesAreUnambiguous(t *testing.T) {
 		},
 		{
 			"dash inside a field — the shape real stack names have",
-			[4]string{tCluster, tProject, "forge-conductor", "staging"},
-			[4]string{tCluster, tProject, "forge", "conductor-staging"},
+			[4]string{tCluster, tProject, "consumer-app", "staging"},
+			[4]string{tCluster, tProject, "consumer", "app-staging"},
 		},
 		{
 			"NUL inside a field",

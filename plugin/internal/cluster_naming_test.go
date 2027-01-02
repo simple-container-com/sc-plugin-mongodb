@@ -24,16 +24,16 @@ func TestToClusterName_ExistingClusters(t *testing.T) {
 	}{
 		{
 			name:         "short stack and resource name",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongo-main",
-			expected:     "integrail---main--test", // Version 1: TrimStringMiddle behavior
+			expected:     "exampleco---main--test", // Version 1: TrimStringMiddle behavior
 			description:  "Existing clusters use version 1 TrimStringMiddle logic",
 		},
 		{
 			name:         "medium length names",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongodb-customers",
-			expected:     "integrail---mers--test", // Version 1: TrimStringMiddle behavior
+			expected:     "exampleco---mers--test", // Version 1: TrimStringMiddle behavior
 			description:  "Existing clusters preserve legacy truncation",
 		},
 		{
@@ -44,17 +44,17 @@ func TestToClusterName_ExistingClusters(t *testing.T) {
 			description:  "Long existing cluster names use legacy logic",
 		},
 		{
-			name:         "your actual case from server.yaml",
-			stackName:    "integrail",
+			name:         "dedicated pool resource from a real stack",
+			stackName:    "exampleco",
 			resourceName: "mongodb-pool-dedicated-1",
-			expected:     "integrail---ed-1--test", // Version 1: TrimStringMiddle behavior
+			expected:     "exampleco---ed-1--test", // Version 1: TrimStringMiddle behavior
 			description:  "Real existing cluster uses legacy naming",
 		},
 		{
 			name:         "another potential conflict case",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongodb-pool-dedicated-2",
-			expected:     "integrail---ed-2--test", // Version 1: TrimStringMiddle behavior
+			expected:     "exampleco---ed-2--test", // Version 1: TrimStringMiddle behavior
 			description:  "Legacy naming may have conflicts - hence need for version 2",
 		},
 	}
@@ -93,26 +93,26 @@ func TestToClusterName_NamingStrategyVersions(t *testing.T) {
 	}{
 		{
 			name:         "version 1 - legacy behavior preserved",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongodb-pool-dedicated-1",
 			version:      lo.ToPtr(1),
-			expected:     "integrail---ed-1--test", // Exact old TrimStringMiddle result
+			expected:     "exampleco---ed-1--test", // Exact old TrimStringMiddle result
 			description:  "Version 1 preserves exact legacy naming for existing clusters",
 		},
 		{
 			name:         "version 1 - short name",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongo-main",
 			version:      lo.ToPtr(1),
-			expected:     "integrail---main--test", // Legacy TrimStringMiddle result
+			expected:     "exampleco---main--test", // Legacy TrimStringMiddle result
 			description:  "Version 1 uses TrimStringMiddle even for shorter names",
 		},
 		{
 			name:         "version 2 - improved naming",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongodb-pool-dedicated-1",
 			version:      lo.ToPtr(2),
-			expected:     "integrail--mongodb-3b05", // Hash-based for consistency
+			expected:     "exampleco--mongodb-3b0c", // Hash-based for consistency
 			description:  "Version 2 uses hash-based naming for consistency and conflict resolution",
 		},
 		{
@@ -125,18 +125,18 @@ func TestToClusterName_NamingStrategyVersions(t *testing.T) {
 		},
 		{
 			name:         "default version (no version specified)",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongodb-pool-dedicated-2",
 			version:      nil,
-			expected:     "integrail---ed-2--test",
+			expected:     "exampleco---ed-2--test",
 			description:  "Omitted version preserves names from SC 2025.12.6",
 		},
 		{
 			name:         "version 2 - conflict resolution",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongodb-pool-dedicated-3",
 			version:      lo.ToPtr(2),
-			expected:     "integrail--mongodb-3b4b", // Different hash prevents conflicts
+			expected:     "exampleco--mongodb-3b52", // Different hash prevents conflicts
 			description:  "Version 2 resolves naming conflicts with unique hashes",
 		},
 	}
@@ -176,7 +176,7 @@ func TestToClusterName_WithCustomClusterName(t *testing.T) {
 	}{
 		{
 			name:              "custom name within limits",
-			stackName:         "integrail",
+			stackName:         "exampleco",
 			resourceName:      "mongodb-pool-dedicated-1",
 			customClusterName: "pool-dedicated-1",
 			expected:          "pool-dedicated-1",
@@ -184,7 +184,7 @@ func TestToClusterName_WithCustomClusterName(t *testing.T) {
 		},
 		{
 			name:              "custom name too long gets truncated",
-			stackName:         "integrail",
+			stackName:         "exampleco",
 			resourceName:      "mongodb-pool-dedicated-1",
 			customClusterName: "very-long-custom-cluster-name-that-exceeds-limits",
 			expected:          "very-long---eds-limits", // TrimStringMiddle behavior
@@ -192,10 +192,10 @@ func TestToClusterName_WithCustomClusterName(t *testing.T) {
 		},
 		{
 			name:              "empty custom name falls back to default logic",
-			stackName:         "integrail",
+			stackName:         "exampleco",
 			resourceName:      "mongodb-pool-dedicated-1",
 			customClusterName: "",
-			expected:          "integrail---ed-1--test", // Falls back to legacy default
+			expected:          "exampleco---ed-1--test", // Falls back to legacy default
 			description:       "Empty custom name preserves legacy naming",
 		},
 	}
@@ -231,7 +231,7 @@ func TestToClusterName_ConflictDetection(t *testing.T) {
 		description   string
 	}{
 		{
-			stackName:     "integrail",
+			stackName:     "exampleco",
 			resourceName1: "mongodb-pool-dedicated-1",
 			resourceName2: "mongodb-pool-dedicated-2",
 			description:   "Different resources produce same truncated name",
@@ -274,15 +274,15 @@ func TestToProjectName_Baseline(t *testing.T) {
 	}{
 		{
 			name:         "basic project name",
-			stackName:    "integrail",
+			stackName:    "exampleco",
 			resourceName: "mongodb-main",
-			expected:     "integrail--mongodb-main--test",
+			expected:     "exampleco--mongodb-main--test",
 		},
 		{
-			name:         "your actual case",
-			stackName:    "integrail",
+			name:         "dedicated pool resource",
+			stackName:    "exampleco",
 			resourceName: "mongodb-pool-dedicated-1",
-			expected:     "integrail--mongodb-pool-dedicated-1--test",
+			expected:     "exampleco--mongodb-pool-dedicated-1--test",
 		},
 	}
 

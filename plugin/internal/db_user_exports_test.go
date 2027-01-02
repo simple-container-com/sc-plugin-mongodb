@@ -93,17 +93,17 @@ func TestDbUserCredentialsAreExportedAsSecretScalars(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &mongoApi.AtlasConfig{
 				Adopt:       tc.adopt,
-				ProjectId:   "697a574e90d5387e4a889f5f",
+				ProjectId:   "aaaaaaaaaaaaaaaaaaaaaaaa",
 				ClusterName: "infra--mongodb--staging",
-				OrgId:       "5b89110a4e6581562623c59c",
+				OrgId:       "bbbbbbbbbbbbbbbbbbbbbbbb",
 				Region:      "EU_CENTRAL_1",
-				Admins:      []string{"vitaly", "smecsia"},
+				Admins:      []string{"dbadmin", "dbowner"},
 				Developers:  []string{"backup"},
 			}
 
 			exports := renderExports(t, cfg)
 
-			for _, user := range []string{"vitaly", "smecsia", "backup"} {
+			for _, user := range []string{"dbadmin", "dbowner", "backup"} {
 				key := "infra--mongodb--staging-" + user + "-db-user"
 				got, ok := exports[key]
 				if !ok {
@@ -150,7 +150,7 @@ func TestDbUserCredentialsAreExportedAsSecretScalars(t *testing.T) {
 func TestNoDbUserExportsWithoutOperators(t *testing.T) {
 	exports := renderExports(t, &mongoApi.AtlasConfig{
 		Adopt:       true,
-		ProjectId:   "697a574e90d5387e4a889f5f",
+		ProjectId:   "aaaaaaaaaaaaaaaaaaaaaaaa",
 		ClusterName: "infra--mongodb--staging",
 	})
 
@@ -161,7 +161,7 @@ func TestNoDbUserExportsWithoutOperators(t *testing.T) {
 	}
 }
 
-// Slice 1d.3 of sc-components-platform: `<cluster>-database` export when
+// The `<cluster>-database` export when
 // the operator sets `config.database:`. sc-component-backup's matcher
 // (MatchConsumerToDatabase in sc-component-backup plugin/internal/
 // scoped_user.go) resolves the per-consumer target DB via the
@@ -170,9 +170,9 @@ func TestNoDbUserExportsWithoutOperators(t *testing.T) {
 func TestDatabaseExport_PublishedWhenSet(t *testing.T) {
 	exports := renderExports(t, &mongoApi.AtlasConfig{
 		Adopt:       true,
-		ProjectId:   "697a574e90d5387e4a889f5f",
+		ProjectId:   "aaaaaaaaaaaaaaaaaaaaaaaa",
 		ClusterName: "infra--mongodb--staging",
-		Database:    "forge_app",
+		Database:    "example_app",
 	})
 
 	got, ok := exports["infra--mongodb--staging-database"]
@@ -191,8 +191,8 @@ func TestDatabaseExport_PublishedWhenSet(t *testing.T) {
 	if !isString {
 		t.Fatalf("`-database` export is %T, not a string: core's harvest would drop it", got.value)
 	}
-	if s != "forge_app" {
-		t.Errorf("`-database` export = %q, want %q", s, "forge_app")
+	if s != "example_app" {
+		t.Errorf("`-database` export = %q, want %q", s, "example_app")
 	}
 }
 
@@ -204,7 +204,7 @@ func TestDatabaseExport_PublishedWhenSet(t *testing.T) {
 func TestDatabaseExport_AbsentWhenUnset(t *testing.T) {
 	exports := renderExports(t, &mongoApi.AtlasConfig{
 		Adopt:       true,
-		ProjectId:   "697a574e90d5387e4a889f5f",
+		ProjectId:   "aaaaaaaaaaaaaaaaaaaaaaaa",
 		ClusterName: "infra--mongodb--staging",
 		// Database intentionally unset.
 	})

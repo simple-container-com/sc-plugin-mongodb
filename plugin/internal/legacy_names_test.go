@@ -15,42 +15,42 @@ import (
 )
 
 // The names are literal expectations from SC 2025.12.6, not derived with the
-// naming helpers under test. The config reproduces alphamind-co/server.yaml's
+// naming helpers under test. The config reproduces a real parent stack's
 // mongodb resources without loading credentials or requiring Atlas/Pulumi.
-func TestClusterPreserves2025126AlphamindNames(t *testing.T) {
+func TestClusterPreserves2025126LegacyNames(t *testing.T) {
 	for _, tc := range []struct {
 		env, size, project, cluster, user, accessList, backup, password string
 	}{
 		{
 			env: "prod", size: "M20",
-			project:    "alphamind-co--mongodb--prod",
-			cluster:    "alphamind---godb--prod",
-			user:       "alphamind---godb--prod-vitaly-user",
-			accessList: "alphamind---godb--prod-ip-access-list",
-			backup:     "alphamind---godb--prod-backups-schedule",
-			password:   "alphamind-co--mongodb--prod-vitaly-password",
+			project:    "myexample-co--mongodb--prod",
+			cluster:    "myexample---godb--prod",
+			user:       "myexample---godb--prod-dbadmin-user",
+			accessList: "myexample---godb--prod-ip-access-list",
+			backup:     "myexample---godb--prod-backups-schedule",
+			password:   "myexample-co--mongodb--prod-dbadmin-password",
 		},
 		{
 			env: "staging", size: "M0",
-			project:    "alphamind-co--mongodb--staging",
-			cluster:    "alphamind---b--staging",
-			user:       "alphamind---b--staging-vitaly-user",
-			accessList: "alphamind---b--staging-ip-access-list",
-			password:   "alphamind-co--mongodb--staging-vitaly-password",
+			project:    "myexample-co--mongodb--staging",
+			cluster:    "myexample---b--staging",
+			user:       "myexample---b--staging-dbadmin-user",
+			accessList: "myexample---b--staging-ip-access-list",
+			password:   "myexample-co--mongodb--staging-dbadmin-password",
 		},
 	} {
 		t.Run(tc.env, func(t *testing.T) {
 			graph := renderMongoGraph(t, func(ctx *sdk.Context, params pApi.ProvisionParams, _ *compatibilityCollector) error {
 				cfg := &mongoApi.AtlasConfig{
-					Admins: []string{"vitaly"}, Developers: []string{},
+					Admins: []string{"dbadmin"}, Developers: []string{},
 					InstanceSize: tc.size, Region: "EU_CENTRAL_1", CloudProvider: "AWS",
 				}
 				if tc.backup != "" {
 					cfg.Backup = &mongoApi.AtlasBackup{Every: "1h", Retention: "24h"}
 				}
-				_, err := Cluster(ctx, api.Stack{Name: "alphamind-co"}, api.ResourceInput{
+				_, err := Cluster(ctx, api.Stack{Name: "myexample-co"}, api.ResourceInput{
 					Descriptor:  &api.ResourceDescriptor{Name: "mongodb", Type: mongoApi.ResourceTypeMongodbAtlas, Config: api.Config{Config: cfg}},
-					StackParams: &api.StackParams{StackName: "alphamind-co", Environment: tc.env},
+					StackParams: &api.StackParams{StackName: "myexample-co", Environment: tc.env},
 				}, params)
 				return err
 			})
@@ -60,7 +60,7 @@ func TestClusterPreserves2025126AlphamindNames(t *testing.T) {
 			want := map[string]map[string]string{
 				"mongodbatlas:index/project:Project/" + tc.project:                            {"name": tc.project},
 				"mongodbatlas:index/cluster:Cluster/" + tc.cluster + "-cluster":               {"name": tc.cluster, "projectId": tc.project},
-				"mongodbatlas:index/databaseUser:DatabaseUser/" + tc.user:                     {"username": "vitaly", "projectId": tc.project, "authDatabaseName": "admin"},
+				"mongodbatlas:index/databaseUser:DatabaseUser/" + tc.user:                     {"username": "dbadmin", "projectId": tc.project, "authDatabaseName": "admin"},
 				"mongodbatlas:index/projectIpAccessList:ProjectIpAccessList/" + tc.accessList: {"cidrBlock": "0.0.0.0/0", "projectId": tc.project},
 				"random:index/randomPassword:RandomPassword/" + tc.password:                   {},
 			}
@@ -86,27 +86,27 @@ func TestClusterPreserves2025126AlphamindNames(t *testing.T) {
 	}
 }
 
-func TestAlphamindNamingDefaultsAndParentEnvironment(t *testing.T) {
+func TestLegacyNamingDefaultsAndParentEnvironment(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		config *mongoApi.AtlasConfig
 		want   string
 	}{
-		{name: "no config", want: "alphamind---godb--prod"},
-		{name: "omitted version", config: &mongoApi.AtlasConfig{}, want: "alphamind---godb--prod"},
-		{name: "explicit legacy", config: &mongoApi.AtlasConfig{NamingStrategyVersion: lo.ToPtr(1)}, want: "alphamind---godb--prod"},
-		{name: "unknown version", config: &mongoApi.AtlasConfig{NamingStrategyVersion: lo.ToPtr(3)}, want: "alphamind---godb--prod"},
-		{name: "explicit hash opt in", config: &mongoApi.AtlasConfig{NamingStrategyVersion: lo.ToPtr(2)}, want: "alphamind-co--mong-8d9f"},
+		{name: "no config", want: "myexample---godb--prod"},
+		{name: "omitted version", config: &mongoApi.AtlasConfig{}, want: "myexample---godb--prod"},
+		{name: "explicit legacy", config: &mongoApi.AtlasConfig{NamingStrategyVersion: lo.ToPtr(1)}, want: "myexample---godb--prod"},
+		{name: "unknown version", config: &mongoApi.AtlasConfig{NamingStrategyVersion: lo.ToPtr(3)}, want: "myexample---godb--prod"},
+		{name: "explicit hash opt in", config: &mongoApi.AtlasConfig{NamingStrategyVersion: lo.ToPtr(2)}, want: "myexample-co--mong-8e0e"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := createTestResourceInput("mongodb", tc.config)
 			input.StackParams.Environment = "staging"
 			input.StackParams.ParentEnv = "prod"
-			if got := toClusterName("alphamind-co", input); got != tc.want {
+			if got := toClusterName("myexample-co", input); got != tc.want {
 				t.Errorf("cluster name = %q, want %q", got, tc.want)
 			}
-			if got := toProjectName("alphamind-co", input); got != "alphamind-co--mongodb--prod" {
-				t.Errorf("project name = %q, want alphamind-co--mongodb--prod", got)
+			if got := toProjectName("myexample-co", input); got != "myexample-co--mongodb--prod" {
+				t.Errorf("project name = %q, want myexample-co--mongodb--prod", got)
 			}
 		})
 	}

@@ -59,7 +59,7 @@ func (f *fakeAtlas) start(t *testing.T) string {
 		// reason a generated password has only one copy. Reproduce that
 		// faithfully — a fake that echoed it back would hide the bug.
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"username":"peer-forge-conductor--staging","databaseName":"admin"}`))
+		_, _ = w.Write([]byte(`{"username":"peer-consumer-app--staging","databaseName":"admin"}`))
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -86,7 +86,7 @@ func mintOnce(t *testing.T, baseURL, salt string) (MintReply, error) {
 		Cluster:       tCluster,
 		Database:      tDB,
 		RoleName:      "readWrite",
-		ConsumerStack: "forge-conductor--staging",
+		ConsumerStack: "consumer-app--staging",
 	})
 	if err != nil {
 		t.Fatalf("marshal payload: %v", err)
@@ -116,7 +116,7 @@ func TestMintHandler_SendsDerivedPassword(t *testing.T) {
 		t.Fatalf("mint: %v", err)
 	}
 
-	want, err := DerivePassword(tSalt, tCluster, tProject, tDB, "peer-forge-conductor--staging")
+	want, err := DerivePassword(tSalt, tCluster, tProject, tDB, "peer-consumer-app--staging")
 	if err != nil {
 		t.Fatalf("derive: %v", err)
 	}

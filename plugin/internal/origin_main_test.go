@@ -97,7 +97,7 @@ func originMainCluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInpu
 	// call regardless of what the IaC tool wants to do; the latter makes the
 	// IaC tool refuse to even try. Both wired to the same `deletionProtection`
 	// config field for operator ergonomics. After the 2026-10-31 cascade
-	// delete that destroyed project 697a574e90d5387e4a889f5f, this is required.
+	// delete that destroyed a live Atlas project, this is required.
 	cluster, err := mongodbatlas.NewCluster(ctx, fmt.Sprintf("%s-cluster", clusterName), &mongodbatlas.ClusterArgs{
 		Name:                         sdk.StringPtr(clusterName),
 		ProviderRegionName:           sdk.StringPtr(atlasCfg.Region),
