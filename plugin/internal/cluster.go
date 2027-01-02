@@ -6,6 +6,7 @@ package mongodb
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -187,6 +188,7 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 
 	networkConfig := atlasCfg.NetworkConfig
 	if networkConfig != nil {
+		warnAllowAllCidrs(ctx, params, clusterName, input, lo.FromPtr(networkConfig.AllowCidrs))
 		if networkConfig.PrivateLinkEndpoint != nil {
 			// sc-plugin-mongodb v1 does not support PrivateLink. The in-tree
 			// driver reached into pulumi-aws for SecurityGroup + VpcEndpoint;
@@ -317,6 +319,51 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 	out.DbUsers = usersOutput
 
 	return &api.ResourceOutput{Ref: out}, nil
+}
+
+// isAllowAllCidr reports whether a CIDR covers every address in its family.
+// Matching the literal strings `0.0.0.0/0` and `::/0` would miss the equivalent
+// spellings an operator can legitimately write — `::0/0`, a zero-padded IPv6
+// form, or any address at all with a /0 on the end — so the prefix is parsed
+// and judged by its length. A /0 ignores the address entirely, which is
+// precisely what makes it allow-all. Anything that is not a CIDR is not our
+// problem here: Atlas rejects it, and that error belongs at that call, not
+// inside a warning about something else.
+func isAllowAllCidr(cidr string) bool {
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+	if err != nil {
+		return false
+	}
+	return prefix.Bits() == 0
+}
+
+// warnAllowAllCidrs fires for `allowCidrs` entries that are `allowAllIps`
+// wearing a CIDR. They are still provisioned — narrowing one here would delete
+// a live access-list entry behind the operator's back, and a stack with no
+// fixed egress address may genuinely mean it — but closing the default buys
+// little if `0.0.0.0/0` can walk back in through the field whose whole purpose
+// is to be the narrow one.
+//
+// The warning also names the two ways this path differs from `allowAllIps`,
+// because both surface later and neither is obvious from server.yaml: the entry
+// is NOT created protected, so a sibling stack sharing the Atlas project can
+// sever it on destroy (see the Protect call above), and it is named per-CIDR
+// rather than `<cluster>-ip-access-list`, so it is a different Pulumi resource
+// from the one warnClosedByDefault talks about.
+func warnAllowAllCidrs(ctx *sdk.Context, params pApi.ProvisionParams, clusterName string, input api.ResourceInput, cidrs []string) {
+	for _, cidr := range cidrs {
+		if !isAllowAllCidr(cidr) {
+			continue
+		}
+		params.Log.Warn(ctx.Context(), "ALLOW-ALL CIDR: `networkConfig.allowCidrs` on cluster %q in stack %q in %q contains "+
+			"%q, which is every address on the internet — the same posture as `networkConfig.allowAllIps: true`, reached "+
+			"through the field meant to narrow it. This provision honours it. If you mean it, say `allowAllIps: true` "+
+			"instead: that entry is created protected, so a sibling stack sharing the Atlas project cannot sever it on "+
+			"destroy, and it is the resource the closed-by-default migration names. If you do not, replace it with your "+
+			"egress addresses, e.g. `allowCidrs: [<your egress IP>/32]`. Atlas database auditing should be on while this "+
+			"entry exists.",
+			clusterName, input.StackParams.StackName, input.StackParams.Environment, cidr)
+	}
 }
 
 // warnClosedByDefault runs for a cluster whose server.yaml says nothing at all
