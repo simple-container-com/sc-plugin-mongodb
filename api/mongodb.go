@@ -12,9 +12,17 @@ import (
 const ResourceTypeMongodbAtlas = "mongodb-atlas"
 
 type AtlasConfig struct {
-	// Opt-in hardening; omitted flags preserve existing resources and credentials.
+	// DisableDefaultPublicAccess is accepted and ignored: closing the
+	// implicit 0.0.0.0/0 entry is what the plugin does anyway now (see
+	// AllowsPublicAccess). The field stays so the server.yaml of a stack that
+	// opted in early still decodes; the plugin logs that it no longer has to
+	// be set.
+	//
+	// Deprecated: no-op. Remove it from server.yaml at your convenience.
 	DisableDefaultPublicAccess bool `json:"disableDefaultPublicAccess,omitempty" yaml:"disableDefaultPublicAccess,omitempty"`
-	LeastPrivilegeUsers        bool `json:"leastPrivilegeUsers,omitempty" yaml:"leastPrivilegeUsers,omitempty"`
+
+	// Opt-in hardening; omitted flags preserve existing resources and credentials.
+	LeastPrivilegeUsers bool `json:"leastPrivilegeUsers,omitempty" yaml:"leastPrivilegeUsers,omitempty"`
 
 	// PasswordVersion rotates the generated password of every non-scoped
 	// database user on this cluster — admins, developers and the
@@ -138,22 +146,55 @@ func (c *AtlasConfig) AllowsOplog(stack, environment string) bool {
 
 type AtlasNetworkConfig struct {
 	PrivateLinkEndpoint *PrivateLinkEndpoint `json:"privateLinkEndpoint,omitempty" yaml:"privateLinkEndpoint,omitempty"`
-	AllowAllIps         *bool                `json:"allowAllIps,omitempty" yaml:"allowAllIps,omitempty"`
-	AllowCidrs          *[]string            `json:"allowCidrs,omitempty" yaml:"allowCidrs,omitempty"` // format "0.0.0.0/0"
+
+	// AllowAllIps: true opens the cluster to 0.0.0.0/0 — every address on the
+	// internet, not just yours. It exists because some stacks genuinely have
+	// no fixed egress address yet and the alternative is an outage. It is a
+	// break-glass flag: the plugin warns on every provision while it is set.
+	AllowAllIps *bool `json:"allowAllIps,omitempty" yaml:"allowAllIps,omitempty"`
+
+	// AllowCidrs lists the addresses that may reach the cluster, e.g.
+	// ["203.0.113.10/32"] — an application's or NAT gateway's egress IP.
+	// This is the supported way to be reachable without being public.
+	AllowCidrs *[]string `json:"allowCidrs,omitempty" yaml:"allowCidrs,omitempty"`
 }
 
-// AllowsAllIPs preserves the legacy public-access default when networkConfig is absent.
+// AllowsAllIPs reports whether the operator asked, in so many words, for the
+// cluster to be reachable from the whole internet.
+//
+// An absent networkConfig is NOT that request. It used to be read as one, and
+// that reading is what this function no longer does — see AllowsPublicAccess.
 func (c *AtlasNetworkConfig) AllowsAllIPs() bool {
-	return c == nil || (c.AllowAllIps != nil && *c.AllowAllIps)
+	return c != nil && c.AllowAllIps != nil && *c.AllowAllIps
 }
 
-// AllowsPublicAccess uses a top-level scalar flag so the legacy default does
-// not depend on nested-map transport support.
+// AllowsPublicAccess reports whether this cluster should get an Atlas
+// access-list entry for 0.0.0.0/0.
+//
+// Closed unless asked for. It used to be open unless refused: a server.yaml
+// with no `networkConfig` block meant "allow the world", so a cluster became
+// reachable from every address on the internet without anybody choosing it.
+// A default is not a decision anybody remembers making, and credential theft
+// turns a publicly reachable cluster into a read of its contents.
+//
+// Public access is still available — `networkConfig.allowAllIps: true` — but
+// it now has to be typed out per cluster, it shows up in review as a diff on
+// that line, and the plugin warns about it on every provision.
 func (c *AtlasConfig) AllowsPublicAccess() bool {
-	if c.NetworkConfig == nil && c.DisableDefaultPublicAccess {
+	return c != nil && c.NetworkConfig.AllowsAllIPs()
+}
+
+// DeclaresNetworkPosture reports whether the operator said anything at all
+// about who may reach the cluster. False means the stack pre-dates the closed
+// default and has not been revisited since, which the plugin reports at
+// provision time: its Pulumi state may still hold a protected 0.0.0.0/0 entry
+// that this program no longer asks for.
+func (c *AtlasConfig) DeclaresNetworkPosture() bool {
+	if c == nil || c.NetworkConfig == nil {
 		return false
 	}
-	return c.NetworkConfig.AllowsAllIPs()
+	n := c.NetworkConfig
+	return n.AllowAllIps != nil || n.PrivateLinkEndpoint != nil || (n.AllowCidrs != nil && len(*n.AllowCidrs) > 0)
 }
 
 type PrivateLinkEndpoint struct {
