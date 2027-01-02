@@ -37,7 +37,7 @@ func renderAdoptedCluster(t *testing.T, cfg *mongoApi.AtlasConfig) mongoGraph {
 func adoptedConfig(admins, developers []string) *mongoApi.AtlasConfig {
 	return &mongoApi.AtlasConfig{
 		Adopt:       true,
-		ProjectId:   "697a574e90d5387e4a889f5f",
+		ProjectId:   "0123456789abcdef01234567",
 		ClusterName: "infra--mongodb--staging",
 		Admins:      admins,
 		Developers:  developers,
@@ -68,10 +68,10 @@ func TestAdoptCreatesOperatorUsers(t *testing.T) {
 		t.Fatalf("admin roles = %v", got)
 	}
 	if admin["username"].StringValue() != "vitaly" || admin["authDatabaseName"].StringValue() != "admin" ||
-		admin["projectId"].StringValue() != "697a574e90d5387e4a889f5f" {
+		admin["projectId"].StringValue() != "0123456789abcdef01234567" {
 		t.Fatalf("admin user inputs = %v", admin)
 	}
-	if _, ok := g.resources[passwordType+"/697a574e90d5387e4a889f5f-vitaly-password"]; !ok {
+	if _, ok := g.resources[passwordType+"/0123456789abcdef01234567-vitaly-password"]; !ok {
 		t.Fatalf("admin RandomPassword not registered under its legacy name; resources: %v", keys(g.resources))
 	}
 

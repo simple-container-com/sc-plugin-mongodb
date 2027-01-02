@@ -96,8 +96,9 @@ func originMainCluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInpu
 	// above is the Pulumi-side braces. The former refuses the terminate API
 	// call regardless of what the IaC tool wants to do; the latter makes the
 	// IaC tool refuse to even try. Both wired to the same `deletionProtection`
-	// config field for operator ergonomics. After the 2026-10-31 cascade
-	// delete that destroyed project 697a574e90d5387e4a889f5f, this is required.
+	// config field for operator ergonomics. A cascade delete has already
+	// destroyed a whole Atlas project once, which is why this is required
+	// rather than advisory.
 	cluster, err := mongodbatlas.NewCluster(ctx, fmt.Sprintf("%s-cluster", clusterName), &mongodbatlas.ClusterArgs{
 		Name:                         sdk.StringPtr(clusterName),
 		ProviderRegionName:           sdk.StringPtr(atlasCfg.Region),

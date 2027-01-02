@@ -93,7 +93,7 @@ func TestDbUserCredentialsAreExportedAsSecretScalars(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &mongoApi.AtlasConfig{
 				Adopt:       tc.adopt,
-				ProjectId:   "697a574e90d5387e4a889f5f",
+				ProjectId:   "0123456789abcdef01234567",
 				ClusterName: "infra--mongodb--staging",
 				OrgId:       "5b89110a4e6581562623c59c",
 				Region:      "EU_CENTRAL_1",
@@ -150,7 +150,7 @@ func TestDbUserCredentialsAreExportedAsSecretScalars(t *testing.T) {
 func TestNoDbUserExportsWithoutOperators(t *testing.T) {
 	exports := renderExports(t, &mongoApi.AtlasConfig{
 		Adopt:       true,
-		ProjectId:   "697a574e90d5387e4a889f5f",
+		ProjectId:   "0123456789abcdef01234567",
 		ClusterName: "infra--mongodb--staging",
 	})
 
@@ -170,7 +170,7 @@ func TestNoDbUserExportsWithoutOperators(t *testing.T) {
 func TestDatabaseExport_PublishedWhenSet(t *testing.T) {
 	exports := renderExports(t, &mongoApi.AtlasConfig{
 		Adopt:       true,
-		ProjectId:   "697a574e90d5387e4a889f5f",
+		ProjectId:   "0123456789abcdef01234567",
 		ClusterName: "infra--mongodb--staging",
 		Database:    "forge_app",
 	})
@@ -204,7 +204,7 @@ func TestDatabaseExport_PublishedWhenSet(t *testing.T) {
 func TestDatabaseExport_AbsentWhenUnset(t *testing.T) {
 	exports := renderExports(t, &mongoApi.AtlasConfig{
 		Adopt:       true,
-		ProjectId:   "697a574e90d5387e4a889f5f",
+		ProjectId:   "0123456789abcdef01234567",
 		ClusterName: "infra--mongodb--staging",
 		// Database intentionally unset.
 	})

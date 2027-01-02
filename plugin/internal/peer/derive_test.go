@@ -12,7 +12,7 @@ import (
 const (
 	tSalt    = "a-registry-salt-at-least-as-long-as-a-real-one"
 	tCluster = "mongodb"
-	tProject = "697a574e90d5387e4a889f5f"
+	tProject = "0123456789abcdef01234567"
 	tDB      = "forge-conductor--staging"
 	tUser    = "peer-forge-conductor--staging"
 )

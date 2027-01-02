@@ -56,14 +56,12 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 	// Export keys and the Atlas `Name` arg use this. The Pulumi RESOURCE
 	// NAME keeps `clusterName` (which may differ when the custom name
 	// exceeds `TrimStringMiddle`'s budget) so the URN stays stable across
-	// a config change that adds `clusterName:`. Live-caught 2026-11-01
-	// (forge-notifier deploy run 41330569069): post-cascade the forge
-	// parent added `clusterName: "infra--mongodb--staging"` for adoption,
-	// `TrimStringMiddle(., 21, "--")` renamed every export key to
-	// `infra--mon--b--staging-*`, downstream `uses: [mongodb]` lookups
-	// found nothing, the Lambda template emitted no MONGO_USER /
-	// MONGO_PASSWORD env vars, and the orphan secretsmanager secret +
-	// cloudflare CNAME + workerScript got deleted.
+	// a config change that adds `clusterName:`. This has been caught live:
+	// adding `clusterName:` to an existing parent for adoption put the name
+	// through `TrimStringMiddle(., 21, "--")`, which renamed every export
+	// key, so downstream `uses: [mongodb]` lookups found nothing, consuming
+	// stacks rendered without MONGO_USER / MONGO_PASSWORD, and resources
+	// that had become orphans were deleted.
 	exportClusterName := clusterName
 	if atlasCfg.ClusterName != "" {
 		exportClusterName = atlasCfg.ClusterName
@@ -128,8 +126,9 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 	// above is the Pulumi-side braces. The former refuses the terminate API
 	// call regardless of what the IaC tool wants to do; the latter makes the
 	// IaC tool refuse to even try. Both wired to the same `deletionProtection`
-	// config field for operator ergonomics. After the 2026-10-31 cascade
-	// delete that destroyed project 697a574e90d5387e4a889f5f, this is required.
+	// config field for operator ergonomics. A cascade delete has already
+	// destroyed a whole Atlas project once, which is why this is required
+	// rather than advisory.
 	cluster, err := mongodbatlas.NewCluster(ctx, fmt.Sprintf("%s-cluster", clusterName), &mongodbatlas.ClusterArgs{
 		Name:                         sdk.StringPtr(exportClusterName),
 		ProviderRegionName:           sdk.StringPtr(atlasCfg.Region),
@@ -222,14 +221,13 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 		// `0.0.0.0/0` entry in their own state. The second stack's
 		// `sc destroy` deletes the entry on both sides, severing the
 		// shared allow-all policy for every cluster in the project until
-		// an operator re-adds it manually. Live-caught 2026-11-14: a
-		// backup-smoke-1d stack sharing projectId 697a574e... with the
-		// live `infra--mongodb--staging` cluster deleted the 0.0.0.0/0
-		// entry at 01:53:21+03 (Atlas audit log: `networkPermissionListEntry
-		// "0.0.0.0/0"` removed by Public API key qhwvlvvl). Operators who
-		// want to drop the entry on purpose do so with explicit
-		// `pulumi state unprotect` + a `sc destroy` after, matching how
-		// deletionProtection is managed on the cluster itself.
+		// an operator re-adds it manually. This has happened: a short-lived
+		// smoke-test stack sharing an Atlas project with a live staging
+		// cluster removed the entry for both, and the Atlas audit log
+		// attributed it to the Public API key the destroy ran under.
+		// Operators who want to drop the entry on purpose do so with
+		// explicit `pulumi state unprotect` + a `sc destroy` after, matching
+		// how deletionProtection is managed on the cluster itself.
 		protectOpts := append([]sdk.ResourceOption{}, opts...)
 		protectOpts = append(protectOpts, sdk.Protect(true))
 		_, err := mongodbatlas.NewProjectIpAccessList(ctx, fmt.Sprintf("%s-ip-access-list", clusterName), &mongodbatlas.ProjectIpAccessListArgs{
@@ -261,11 +259,9 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 	// password embedded in the connection string (`mongodb+srv://user:pass@…`).
 	// Wrap in sdk.ToSecret() so Pulumi state encrypts them + `sc stack
 	// outputs` masks them + cross-stack consumers via PluginResourceOutput
-	// see `secret: true`. Before 2026-11-12 these exports were plaintext and
-	// the password leaked in every operator's `sc stack outputs` log; see
-	// forge roadmap item sc-plugin-mongodb-uri-plaintext-export + the
-	// generic trap memory `interface_assertion_against_plugin_owned_value_fails_in_prod`
-	// (sibling class).
+	// see `secret: true`. These exports were plaintext once, which put the
+	// database password in every operator's `sc stack outputs` log — hence
+	// the wrap, and hence not removing it.
 	ctx.Export(toMongoUriExport(exportClusterName), sdk.ToSecret(cluster.MongoUri))
 	// mongodb v1 has no PrivateLink path (above refusal), so the standard
 	// MongoUriWithOptions is always what consumers want. The PrivateLink
@@ -334,9 +330,9 @@ func toDbUserExport(projectName, username string) string {
 // HarvestExports then drops the key entirely, with no warning. So every
 // operator password the plugin generates has been invisible to
 // `sc stack outputs` on both the create and the adopt path, for as long as
-// both have existed. Live-caught on forge infra 2026-11-08, where an adopted
-// cluster's `admins: [vitaly, smecsia]` / `developers: [backup]` produced
-// users in Atlas and four scalar keys in the stack, none of them a credential.
+// both have existed. Caught live on an adopted cluster whose `admins:` and
+// `developers:` lists produced the users in Atlas and four scalar keys in the
+// stack, none of them a credential.
 //
 // One key per user instead of fixing the harvest to flatten maps: a map-aware
 // harvest would start publishing every plugin's map exports at once, and
