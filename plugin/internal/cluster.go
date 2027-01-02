@@ -6,6 +6,9 @@ package mongodb
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
+	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -178,8 +181,17 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 		}
 	}
 
+	if atlasCfg.DisableDefaultPublicAccess {
+		params.Log.Info(ctx.Context(), "`disableDefaultPublicAccess` is set on cluster %q in stack %q in %q and is now a "+
+			"no-op: public access is off unless `networkConfig.allowAllIps: true` asks for it. The field still decodes, "+
+			"so nothing breaks, but it can be removed from server.yaml.",
+			clusterName, input.StackParams.StackName, input.StackParams.Environment)
+	}
+
 	networkConfig := atlasCfg.NetworkConfig
 	if networkConfig != nil {
+		warnAllowAllCidrs(ctx, params, clusterName, input, lo.FromPtr(networkConfig.AllowCidrs))
+		warnUntrimmedCidrs(ctx, params, clusterName, input, lo.FromPtr(networkConfig.AllowCidrs))
 		if networkConfig.PrivateLinkEndpoint != nil {
 			// sc-plugin-mongodb v1 does not support PrivateLink. The in-tree
 			// driver reached into pulumi-aws for SecurityGroup + VpcEndpoint;
@@ -210,8 +222,18 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 		}
 	}
 
-	// Preserve the legacy access-list resource unless hardening is explicitly enabled.
+	// Preserve the legacy access-list resource only where it was asked for.
+	// Closed by default — see AllowsPublicAccess in /api.
 	if atlasCfg.AllowsPublicAccess() {
+		// Break-glass, and loud about it. A stack with no fixed egress
+		// address has no better option today, but the warning has to appear
+		// on every provision so "temporarily public" cannot quietly become
+		// the permanent posture again.
+		params.Log.Warn(ctx.Context(), "PUBLIC ACCESS: cluster %q in stack %q in %q is reachable from 0.0.0.0/0 — "+
+			"every address on the internet — because `networkConfig.allowAllIps: true` is set. "+
+			"Replace it with `networkConfig.allowCidrs: [<your egress IP>/32]` as soon as the stack has a fixed "+
+			"outbound address. Atlas database auditing should be on while this entry exists.",
+			clusterName, input.StackParams.StackName, input.StackParams.Environment)
 		params.Log.Info(ctx.Context(), "configure MongoDB Atlas ip access list for cluster %q in stack %q in %q",
 			clusterName, input.StackParams.StackName, input.StackParams.Environment)
 		// sdk.Protect guards against a cross-stack destroy incident.
@@ -228,6 +250,10 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 		// drop the entry on purpose do so with explicit `pulumi state
 		// unprotect` + a `sc destroy` after, matching how
 		// deletionProtection is managed on the cluster itself.
+		//
+		// That protection is also why dropping `allowAllIps` is a migration
+		// rather than an edit — but only for a stack whose entry was created
+		// by a release that already carried it: see warnClosedByDefault below.
 		protectOpts := append([]sdk.ResourceOption{}, opts...)
 		protectOpts = append(protectOpts, sdk.Protect(true))
 		_, err := mongodbatlas.NewProjectIpAccessList(ctx, fmt.Sprintf("%s-ip-access-list", clusterName), &mongodbatlas.ProjectIpAccessListArgs{
@@ -239,6 +265,13 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 			return nil, errors.Wrapf(err, "failed to create mongodb ip access list for stack %q", stack.Name)
 		}
 	} else if networkConfig != nil && len(lo.FromPtr(networkConfig.AllowCidrs)) > 0 {
+		// Unchanged from origin/main, duplicate resource name and all: the
+		// loop higher up already creates a `<cluster>-cidr-block-<cidr>` entry
+		// for each of these same CIDRs, so an `allowCidrs` stack carries two
+		// Pulumi resources per CIDR. That duplication pre-dates this change
+		// and is deliberately left alone — dropping this loop would delete a
+		// live access-list resource from every such stack, which is a
+		// migration, and a separate review from closing the default.
 		for _, cidr := range lo.FromPtr(networkConfig.AllowCidrs) {
 			params.Log.Info(ctx.Context(), "configure MongoDB Atlas access cidr %q for cluster %q in stack %q in %q",
 				cidr, clusterName, input.StackParams.StackName, input.StackParams.Environment)
@@ -251,6 +284,20 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 				return nil, errors.Wrapf(err, "failed to create mongodb cidr access from %q for cluster %q", cidr, clusterName)
 			}
 		}
+	} else if atlasCfg.MayHoldLegacyPublicEntry() {
+		warnClosedByDefault(ctx, params, clusterName, input)
+	} else if !atlasCfg.DeclaresNetworkPosture() {
+		// No posture declared, and no legacy entry to collide with either:
+		// `networkConfig: {}` or the deprecated flag on its own never created
+		// one. Nothing is wrong here, so it is an info line and not a warning —
+		// but it is said out loud, because otherwise a stack in this shape is
+		// the one case where the operator is told nothing at all about who can
+		// reach the cluster.
+		params.Log.Info(ctx.Context(), "cluster %q in stack %q in %q is closed to the internet: no Atlas access-list entry "+
+			"is declared for it, and no earlier release created one for this config either. Set "+
+			"`networkConfig.allowAllIps: false` to record the decision in server.yaml, or "+
+			"`networkConfig.allowCidrs: [<your egress IP>/32]` to reach it from known addresses.",
+			clusterName, input.StackParams.StackName, input.StackParams.Environment)
 	}
 
 	ctx.Export(toClusterIdExport(exportClusterName), cluster.ClusterId)
@@ -287,6 +334,200 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 	out.DbUsers = usersOutput
 
 	return &api.ResourceOutput{Ref: out}, nil
+}
+
+// isAllowAllCidr reports whether a CIDR covers every address in its family.
+// Matching the literal strings `0.0.0.0/0` and `::/0` would miss the equivalent
+// spellings an operator can legitimately write — `::0/0`, a zero-padded IPv6
+// form, or any address at all with a /0 on the end — so the prefix is parsed
+// and judged by its length. A /0 ignores the address entirely, which is
+// precisely what makes it allow-all. Anything that is not a CIDR is not our
+// problem here: Atlas rejects it, and that error belongs at that call, not
+// inside a warning about something else.
+func isAllowAllCidr(cidr string) bool {
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+	if err != nil {
+		return false
+	}
+	return prefix.Bits() == 0
+}
+
+// coversWholeFamily reports whether cidrs COLLECTIVELY cover every address of
+// one family, and names that family. `0.0.0.0/1` with `128.0.0.0/1` is
+// `0.0.0.0/0` written in two lines, and isAllowAllCidr looks at one entry at a
+// time, so it sees two ordinary halves and says nothing. Raised by Cre-eD on
+// #24; a gap in a warning about allow-all that allow-all fits through exactly
+// is not a gap worth leaving.
+//
+// The test is an interval sweep rather than anything cleverer: each prefix
+// becomes a half-open [start, end) range over the family's address space, the
+// ranges are sorted and merged, and the family is covered if the merge reaches
+// the top without a gap. big.Int because an IPv6 family is 2^128 wide.
+// Unparseable entries are skipped for the same reason isAllowAllCidr ignores
+// them — Atlas is where a malformed CIDR gets its error.
+func coversWholeFamily(cidrs []string) (string, bool) {
+	for _, family := range []struct {
+		name string
+		bits int
+	}{{"IPv4", 32}, {"IPv6", 128}} {
+		type span struct{ start, end *big.Int }
+		var spans []span
+		for _, cidr := range cidrs {
+			prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+			if err != nil || prefix.Addr().BitLen() != family.bits {
+				continue
+			}
+			prefix = prefix.Masked()
+			start := new(big.Int).SetBytes(prefix.Addr().AsSlice())
+			size := new(big.Int).Lsh(big.NewInt(1), uint(family.bits-prefix.Bits()))
+			spans = append(spans, span{start: start, end: new(big.Int).Add(start, size)})
+		}
+		if len(spans) < 2 {
+			// One prefix covering a whole family is the isAllowAllCidr case,
+			// already warned about by name. Nothing to add here.
+			continue
+		}
+		sort.Slice(spans, func(i, j int) bool { return spans[i].start.Cmp(spans[j].start) < 0 })
+		reach := big.NewInt(0)
+		for _, s := range spans {
+			if s.start.Cmp(reach) > 0 {
+				break // a gap: some address is not covered
+			}
+			if s.end.Cmp(reach) > 0 {
+				reach = s.end
+			}
+		}
+		if reach.Cmp(new(big.Int).Lsh(big.NewInt(1), uint(family.bits))) >= 0 {
+			return family.name, true
+		}
+	}
+	return "", false
+}
+
+// howToSwitchToAllowAllIps is the tail both allow-all warnings end with.
+//
+// It used to say, in one sentence, "if you mean it, say `allowAllIps: true`
+// instead". Cre-eD's review of #24 showed that sentence can cut access: the
+// per-CIDR entry this warning is about and the `<cluster>-ip-access-list`
+// entry `allowAllIps` declares carry the same Atlas project and the same CIDR,
+// and the Atlas provider deletes an access-list entry by project and CIDR — so
+// in a single provision, Pulumi creating the new entry and then deleting the
+// old one can leave the operator with neither. (Read in the provider source of
+// a version near the pinned build, not run; the two-provision order below costs
+// nothing whether or not it behaves that way, which is why the warning
+// recommends it rather than asserting the failure.)
+const howToSwitchToAllowAllIps = "If you do mean it, `allowAllIps: true` is the field that says so — it creates the entry " +
+	"protected, so a sibling stack sharing the Atlas project cannot sever it on destroy, and it is the resource the " +
+	"closed-by-default migration names. Do NOT make that swap in a single provision: the old per-CIDR entry and the new " +
+	"one carry the same Atlas project and CIDR, and the Atlas provider deletes an entry by project and CIDR, so the " +
+	"delete of the old one can take the entry just created and leave the cluster unreachable. Either do it in two " +
+	"provisions — remove the allow-all entries from `allowCidrs` and provision (the cluster is closed in between), then " +
+	"set `allowAllIps: true` and provision again — or rename the existing resource in Pulumi state to " +
+	"`<cluster>-ip-access-list` first, so there is one entry throughout and nothing is deleted. " +
+	"Atlas database auditing should be on while such an entry exists."
+
+// warnAllowAllCidrs fires for `allowCidrs` entries that are `allowAllIps`
+// wearing a CIDR. They are still provisioned — narrowing one here would delete
+// a live access-list entry behind the operator's back, and a stack with no
+// fixed egress address may genuinely mean it — but closing the default buys
+// little if `0.0.0.0/0` can walk back in through the field whose whole purpose
+// is to be the narrow one.
+//
+// The warning also names the two ways this path differs from `allowAllIps`,
+// because both surface later and neither is obvious from server.yaml: the entry
+// is NOT created protected, so a sibling stack sharing the Atlas project can
+// sever it on destroy (see the Protect call above), and it is named per-CIDR
+// rather than `<cluster>-ip-access-list`, so it is a different Pulumi resource
+// from the one warnClosedByDefault talks about.
+func warnAllowAllCidrs(ctx *sdk.Context, params pApi.ProvisionParams, clusterName string, input api.ResourceInput, cidrs []string) {
+	var named bool
+	for _, cidr := range cidrs {
+		if !isAllowAllCidr(cidr) {
+			continue
+		}
+		named = true
+		params.Log.Warn(ctx.Context(), "ALLOW-ALL CIDR: `networkConfig.allowCidrs` on cluster %q in stack %q in %q contains "+
+			"%q, which is every address on the internet — the same posture as `networkConfig.allowAllIps: true`, reached "+
+			"through the field meant to narrow it. This provision honours it. If you do not mean it, replace it with your "+
+			"egress addresses, e.g. `allowCidrs: [<your egress IP>/32]`. "+howToSwitchToAllowAllIps,
+			clusterName, input.StackParams.StackName, input.StackParams.Environment, cidr)
+	}
+	if named {
+		// The entries are already named one by one; the set warning would only
+		// repeat them.
+		return
+	}
+	if family, ok := coversWholeFamily(cidrs); ok {
+		params.Log.Warn(ctx.Context(), "ALLOW-ALL CIDR SET: `networkConfig.allowCidrs` on cluster %q in stack %q in %q lists "+
+			"%v, which contains no allow-all entry but TOGETHER covers every %s address — the public posture split across "+
+			"several entries. This provision honours it. If you do not mean it, replace them with your egress addresses, "+
+			"e.g. `allowCidrs: [<your egress IP>/32]`. "+howToSwitchToAllowAllIps,
+			clusterName, input.StackParams.StackName, input.StackParams.Environment, cidrs, family)
+	}
+}
+
+// warnUntrimmedCidrs flags a CIDR with whitespace around it. The value is
+// passed to Atlas, and used in the Pulumi resource name, exactly as written —
+// trimming it here would rename the resource and so delete and recreate a live
+// access-list entry on the next provision of every stack that has one, which is
+// a migration and not a warning's business. So the string is left alone and the
+// operator is told, which is the half of Cre-eD's point that can be fixed
+// without changing what gets provisioned.
+func warnUntrimmedCidrs(ctx *sdk.Context, params pApi.ProvisionParams, clusterName string, input api.ResourceInput, cidrs []string) {
+	for _, cidr := range cidrs {
+		if trimmed := strings.TrimSpace(cidr); trimmed != cidr {
+			params.Log.Warn(ctx.Context(), "PADDED CIDR: `networkConfig.allowCidrs` on cluster %q in stack %q in %q contains "+
+				"%q with whitespace around it. It is sent to Atlas and used in the Pulumi resource name as written, so "+
+				"Atlas may reject it; write it as %q. Editing it renames the resource, which deletes and recreates the "+
+				"access-list entry, so make that change knowing the entry is briefly absent.",
+				clusterName, input.StackParams.StackName, input.StackParams.Environment, cidr, trimmed)
+		}
+	}
+}
+
+// warnClosedByDefault runs for a cluster whose server.yaml says nothing at all
+// about who may reach it AND for which an earlier release would have created
+// the implicit 0.0.0.0/0 access-list entry — see MayHoldLegacyPublicEntry in
+// /api. This program no longer declares that entry, so the next provision plans
+// a DELETE for it, and what happens then depends on a detail the operator
+// cannot see from server.yaml: whether the entry in their state is protected.
+//
+//   - Created by v2026.11.13-815dda7 or later (the release that added
+//     sdk.Protect to it, #18): Pulumi refuses to delete a protected resource
+//     and fails the update. The cluster stays reachable and the operator
+//     chooses.
+//   - Created by any earlier release: the entry is in state WITHOUT protect,
+//     and nothing stops the delete. The provision succeeds and every client
+//     not covered by another entry loses access to the cluster.
+//
+// The second case is why this warning does not promise the provision will stop.
+// It did, until Cre-eD's review of #24 pointed out that the promise only holds
+// for state written by a release carrying #18; saying so anyway would talk an
+// operator of an older stack straight into an outage. The plugin cannot read
+// its own Pulumi state to tell the two apart — the provision program does not
+// have it — so the warning names both outcomes and says to decide BEFORE
+// provisioning, which is correct under either.
+//
+// It also says the entry is PROJECT-WIDE. Atlas access-list entries belong to
+// the Atlas project, not the cluster (the comment on the Protect call records
+// an incident where that bit a live cluster), so unprotecting and deleting it
+// cuts off every other cluster in the same project too — which an operator
+// following "unprotect, then provision" has no reason to suspect.
+func warnClosedByDefault(ctx *sdk.Context, params pApi.ProvisionParams, clusterName string, input api.ResourceInput) {
+	params.Log.Warn(ctx.Context(), "CLOSED BY DEFAULT: cluster %q in stack %q in %q declares no `networkConfig`, so this "+
+		"provision does NOT ask for an Atlas 0.0.0.0/0 access-list entry, and plans to delete the %q entry an earlier "+
+		"release created. DECIDE BEFORE YOU PROVISION: if that entry was created by v2026.11.13-815dda7 or later it is "+
+		"protected, and Pulumi fails the update rather than deleting it; if it was created by an earlier release it is "+
+		"NOT protected, and this provision deletes it and cuts off every client that is not covered by another entry. "+
+		"That entry is PROJECT-WIDE — deleting it also cuts off every other cluster in the same Atlas project. "+
+		"To close the cluster: `pulumi state unprotect` the %q resource if it is protected, then provision again. "+
+		"To keep it reachable from anywhere: set `networkConfig.allowAllIps: true`, which re-declares the same entry and "+
+		"leaves it in place. To reach it from known addresses only: set "+
+		"`networkConfig.allowCidrs: [<your egress IP>/32]` — and unprotect the old entry, since that does not replace it. "+
+		"To record that closed is what you want and silence this: set `networkConfig.allowAllIps: false`.",
+		clusterName, input.StackParams.StackName, input.StackParams.Environment,
+		fmt.Sprintf("%s-ip-access-list", clusterName),
+		fmt.Sprintf("%s-ip-access-list", clusterName))
 }
 
 func toMongoUriExport(clusterName string) string {

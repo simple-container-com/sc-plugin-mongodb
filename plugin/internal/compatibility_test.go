@@ -11,6 +11,7 @@ import (
 	"github.com/pulumi/pulumi-mongodbatlas/sdk/v3/go/mongodbatlas"
 	"github.com/pulumi/pulumi/sdk/v3/go/common/resource"
 	sdk "github.com/pulumi/pulumi/sdk/v3/go/pulumi"
+	"github.com/samber/lo"
 	"github.com/simple-container-com/api/pkg/api"
 	"github.com/simple-container-com/api/pkg/api/logger"
 	pApi "github.com/simple-container-com/api/pkg/clouds/pulumi/api"
@@ -101,25 +102,68 @@ func TestDefaultMongoUsersMatchOriginMain(t *testing.T) {
 		})
 	}
 }
+
+// TestDefaultMongoNetworkMatchesOriginMain pins the whole of what closing the
+// default changes: for a cluster with no `networkConfig`, the rendered graph is
+// origin/main's graph minus the 0.0.0.0/0 access-list entry, and nothing else
+// moves — not the cluster, not the project, not a credential. With
+// `allowAllIps: true` typed out, it is origin/main's graph exactly.
+//
+// This inverts the assertion that used to close this test (a missing public
+// entry was the failure). That was right for as long as the open default was a
+// compatibility guarantee, and it is that guarantee being withdrawn — so the
+// test is inverted rather than deleted, because the deletion still has to be
+// shown to be the *only* difference.
+//
+// Resource OPTIONS are not compared here: the mock records inputs, so the
+// sdk.Protect(true) on the entry is not visible in this graph. It is asserted
+// separately in closed_by_default_test.go.
 func TestDefaultMongoNetworkMatchesOriginMain(t *testing.T) {
-	render := func(builder func(*sdk.Context, api.Stack, api.ResourceInput, pApi.ProvisionParams) (*api.ResourceOutput, error)) mongoGraph {
+	base := func() *mongoApi.AtlasConfig {
+		return &mongoApi.AtlasConfig{InstanceSize: "M10", Region: "EU_WEST_1", CloudProvider: "AWS"}
+	}
+	render := func(builder func(*sdk.Context, api.Stack, api.ResourceInput, pApi.ProvisionParams) (*api.ResourceOutput, error), cfg *mongoApi.AtlasConfig) mongoGraph {
 		return renderMongoGraph(t, func(ctx *sdk.Context, params pApi.ProvisionParams, _ *compatibilityCollector) error {
-			_, err := builder(ctx, api.Stack{Name: "parent"}, api.ResourceInput{Descriptor: &api.ResourceDescriptor{Type: mongoApi.ResourceTypeMongodbAtlas, Config: api.Config{Config: &mongoApi.AtlasConfig{InstanceSize: "M10", Region: "EU_WEST_1", CloudProvider: "AWS"}}}, StackParams: &api.StackParams{Environment: "prod"}}, params)
+			_, err := builder(ctx, api.Stack{Name: "parent"}, api.ResourceInput{Descriptor: &api.ResourceDescriptor{Type: mongoApi.ResourceTypeMongodbAtlas, Config: api.Config{Config: cfg}}, StackParams: &api.StackParams{Environment: "prod"}}, params)
 			return err
 		})
 	}
-	want, got := render(originMainCluster), render(Cluster)
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("default cluster/access-list graph differs from origin/main\nwant %+v\ngot %+v", want, got)
-	}
-	found := false
-	for key, props := range got.resources {
-		if props["cidrBlock"].IsString() && props["cidrBlock"].StringValue() == "0.0.0.0/0" {
-			found = true
-			t.Log("preserved access list", key)
+
+	t.Run("the default is origin/main minus the public entry", func(t *testing.T) {
+		want, got := render(originMainCluster, base()), render(Cluster, base())
+		open := publicAccessLists(want)
+		if len(open) != 1 {
+			t.Fatalf("origin/main no longer renders exactly one 0.0.0.0/0 entry (%v) — then the snapshot is wrong, not the change", open)
+		}
+		if lists := publicAccessLists(got); len(lists) != 0 {
+			t.Fatalf("a cluster with no networkConfig still asks Atlas for public access: %v", lists)
+		}
+		for _, key := range open {
+			delete(want.resources, key)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("closing the default moved something other than the access-list entry\nwant %+v\ngot %+v", want, got)
+		}
+	})
+
+	t.Run("allowAllIps true reproduces origin/main exactly", func(t *testing.T) {
+		cfg := base()
+		cfg.NetworkConfig = &mongoApi.AtlasNetworkConfig{AllowAllIps: lo.ToPtr(true)}
+		want, got := render(originMainCluster, base()), render(Cluster, cfg)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("opting back in does not reproduce origin/main — the escape hatch is not a faithful one\nwant %+v\ngot %+v", want, got)
+		}
+	})
+}
+
+// publicAccessLists returns the keys of every rendered resource that asks Atlas
+// to allow 0.0.0.0/0.
+func publicAccessLists(g mongoGraph) []string {
+	var keys []string
+	for key, props := range g.resources {
+		if cidr := props["cidrBlock"]; cidr.IsString() && cidr.StringValue() == "0.0.0.0/0" {
+			keys = append(keys, key)
 		}
 	}
-	if !found {
-		t.Fatal("default public access-list entry missing")
-	}
+	return keys
 }
