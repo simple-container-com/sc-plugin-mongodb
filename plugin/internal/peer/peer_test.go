@@ -47,7 +47,7 @@ func TestMintHandler_NoCachedCreds_ClearError(t *testing.T) {
 
 	payload, _ := json.Marshal(MintPayload{
 		Cluster:       "unknown-cluster",
-		Database:      "forge_app",
+		Database:      "example_app",
 		RoleName:      "readWrite",
 		ConsumerStack: "consumer--staging",
 	})

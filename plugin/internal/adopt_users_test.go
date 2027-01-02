@@ -37,7 +37,7 @@ func renderAdoptedCluster(t *testing.T, cfg *mongoApi.AtlasConfig) mongoGraph {
 func adoptedConfig(admins, developers []string) *mongoApi.AtlasConfig {
 	return &mongoApi.AtlasConfig{
 		Adopt:       true,
-		ProjectId:   "697a574e90d5387e4a889f5f",
+		ProjectId:   "aaaaaaaaaaaaaaaaaaaaaaaa",
 		ClusterName: "infra--mongodb--staging",
 		Admins:      admins,
 		Developers:  developers,
@@ -58,20 +58,20 @@ func rolesOf(t *testing.T, user resource.PropertyMap) map[string]string {
 // names the provisioning path gave them, so a stack that lost them on
 // 2026-10-31 gets them back as plain creates rather than renames.
 func TestAdoptCreatesOperatorUsers(t *testing.T) {
-	g := renderAdoptedCluster(t, adoptedConfig([]string{"vitaly"}, []string{"reader"}))
+	g := renderAdoptedCluster(t, adoptedConfig([]string{"dbadmin"}, []string{"reader"}))
 
-	admin, ok := g.resources[dbUserType+"/infra--mongodb--staging-vitaly-user"]
+	admin, ok := g.resources[dbUserType+"/infra--mongodb--staging-dbadmin-user"]
 	if !ok {
 		t.Fatalf("admin DatabaseUser not registered; resources: %v", keys(g.resources))
 	}
 	if got := rolesOf(t, admin); len(got) != 2 || got["readWriteAnyDatabase"] != "admin" || got["read"] != "local" {
 		t.Fatalf("admin roles = %v", got)
 	}
-	if admin["username"].StringValue() != "vitaly" || admin["authDatabaseName"].StringValue() != "admin" ||
-		admin["projectId"].StringValue() != "697a574e90d5387e4a889f5f" {
+	if admin["username"].StringValue() != "dbadmin" || admin["authDatabaseName"].StringValue() != "admin" ||
+		admin["projectId"].StringValue() != "aaaaaaaaaaaaaaaaaaaaaaaa" {
 		t.Fatalf("admin user inputs = %v", admin)
 	}
-	if _, ok := g.resources[passwordType+"/697a574e90d5387e4a889f5f-vitaly-password"]; !ok {
+	if _, ok := g.resources[passwordType+"/aaaaaaaaaaaaaaaaaaaaaaaa-dbadmin-password"]; !ok {
 		t.Fatalf("admin RandomPassword not registered under its legacy name; resources: %v", keys(g.resources))
 	}
 

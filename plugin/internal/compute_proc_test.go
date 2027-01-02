@@ -25,7 +25,7 @@ type parentOutputMocks struct {
 
 func (m *parentOutputMocks) NewResource(a sdk.MockResourceArgs) (string, resource.PropertyMap, error) {
 	if a.TypeToken == "pulumi:pulumi:StackReference" {
-		if a.Inputs["name"].StringValue() != "/alphamind-co/alphamind-co" {
+		if a.Inputs["name"].StringValue() != "/myexample-co/myexample-co" {
 			return "", nil, fmt.Errorf("unexpected parent reference")
 		}
 		return a.ID, resource.PropertyMap{
@@ -40,8 +40,8 @@ func (m *parentOutputMocks) NewResource(a sdk.MockResourceArgs) (string, resourc
 // use the naming helpers under test: that would conceal this regression.
 func TestClusterComputeProcessorParentOutputs(t *testing.T) {
 	const (
-		legacyExport = "alphamind---godb--prod-mongo-uri-options"
-		modernExport = "alphamind-co--mong-8d9f-mongo-uri-options"
+		legacyExport = "myexample---godb--prod-mongo-uri-options"
+		modernExport = "myexample-co--mong-8e0e-mongo-uri-options"
 		legacyURI    = "mongodb+srv://legacy.example.net/?retryWrites=true"
 		modernURI    = "mongodb+srv://modern.example.net/?retryWrites=true"
 	)
@@ -58,17 +58,17 @@ func TestClusterComputeProcessorParentOutputs(t *testing.T) {
 		wantCluster   string
 		wantErr       string
 	}{
-		{name: "2025.12.6 parent without version", outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "alphamind---godb--prod"},
-		{name: "2025.12.6 parent with v2 config", version: lo.ToPtr(2), outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "alphamind---godb--prod"},
-		{name: "2025.12.6 parent with secret URI", outputs: resource.PropertyMap{legacyExport: secret(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "alphamind---godb--prod"},
-		{name: "2025.12.6 ignored custom name", customName: "custom-cluster", outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "alphamind---godb--prod"},
+		{name: "2025.12.6 parent without version", outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "myexample---godb--prod"},
+		{name: "2025.12.6 parent with v2 config", version: lo.ToPtr(2), outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "myexample---godb--prod"},
+		{name: "2025.12.6 parent with secret URI", outputs: resource.PropertyMap{legacyExport: secret(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "myexample---godb--prod"},
+		{name: "2025.12.6 ignored custom name", customName: "custom-cluster", outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "myexample---godb--prod"},
 		{name: "2025.12.6 adopted cluster", customName: "atlas-existing", adopt: true, outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "atlas-existing"},
-		{name: "explicit v1 parent", version: lo.ToPtr(1), outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "alphamind---godb--prod"},
-		{name: "modern parent", outputs: resource.PropertyMap{modernExport: plain(modernURI)}, wantHost: "modern.example.net", wantCluster: "alphamind-co--mong-8d9f"},
-		{name: "modern secret URI and project", secretProject: true, outputs: resource.PropertyMap{modernExport: secret(modernURI)}, wantHost: "modern.example.net", wantCluster: "alphamind-co--mong-8d9f"},
-		{name: "prefer configured name", version: lo.ToPtr(2), outputs: resource.PropertyMap{modernExport: plain(modernURI), legacyExport: plain(legacyURI)}, wantHost: "modern.example.net", wantCluster: "alphamind-co--mong-8d9f"},
-		{name: "prefer configured secret over legacy plain", version: lo.ToPtr(2), outputs: resource.PropertyMap{modernExport: secret(modernURI), legacyExport: plain(legacyURI)}, wantHost: "modern.example.net", wantCluster: "alphamind-co--mong-8d9f"},
-		{name: "default prefers legacy when both exist", outputs: resource.PropertyMap{modernExport: plain(modernURI), legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "alphamind---godb--prod"},
+		{name: "explicit v1 parent", version: lo.ToPtr(1), outputs: resource.PropertyMap{legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "myexample---godb--prod"},
+		{name: "modern parent", outputs: resource.PropertyMap{modernExport: plain(modernURI)}, wantHost: "modern.example.net", wantCluster: "myexample-co--mong-8e0e"},
+		{name: "modern secret URI and project", secretProject: true, outputs: resource.PropertyMap{modernExport: secret(modernURI)}, wantHost: "modern.example.net", wantCluster: "myexample-co--mong-8e0e"},
+		{name: "prefer configured name", version: lo.ToPtr(2), outputs: resource.PropertyMap{modernExport: plain(modernURI), legacyExport: plain(legacyURI)}, wantHost: "modern.example.net", wantCluster: "myexample-co--mong-8e0e"},
+		{name: "prefer configured secret over legacy plain", version: lo.ToPtr(2), outputs: resource.PropertyMap{modernExport: secret(modernURI), legacyExport: plain(legacyURI)}, wantHost: "modern.example.net", wantCluster: "myexample-co--mong-8e0e"},
+		{name: "default prefers legacy when both exist", outputs: resource.PropertyMap{modernExport: plain(modernURI), legacyExport: plain(legacyURI)}, wantHost: "legacy.example.net", wantCluster: "myexample---godb--prod"},
 		{name: "invalid default legacy URI does not select modern", outputs: resource.PropertyMap{modernExport: plain(modernURI), legacyExport: resource.NewNumberProperty(42)}, wantErr: "not string"},
 		{name: "custom parent", customName: "custom-cluster", outputs: resource.PropertyMap{"custom-cluster-mongo-uri-options": plain(modernURI)}, wantHost: "modern.example.net", wantCluster: "custom-cluster"},
 		{name: "missing URI", outputs: resource.PropertyMap{}, wantErr: legacyExport},
@@ -78,9 +78,9 @@ func TestClusterComputeProcessorParentOutputs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			outputs := tc.outputs.Copy()
-			outputs["alphamind-co--mongodb--prod-id"] = plain("project-id")
+			outputs["myexample-co--mongodb--prod-id"] = plain("project-id")
 			if tc.secretProject {
-				outputs["alphamind-co--mongodb--prod-id"] = secret("project-id")
+				outputs["myexample-co--mongodb--prod-id"] = secret("project-id")
 			}
 			mocks := &parentOutputMocks{mongoCompatibilityMocks: mongoCompatibilityMocks{inputs: map[string]resource.PropertyMap{}}, outputs: outputs}
 			var collector *compatibilityCollector
@@ -90,12 +90,12 @@ func TestClusterComputeProcessorParentOutputs(t *testing.T) {
 					return err
 				}
 				log := logger.New()
-				collector = &compatibilityCollector{ComputeContextCollector: pApi.NewComputeContextCollector(ctx.Context(), log, "app-ai-innmind--staging", "staging"), templates: map[string]map[string]string{}}
+				collector = &compatibilityCollector{ComputeContextCollector: pApi.NewComputeContextCollector(ctx.Context(), log, "app-consumer--staging", "staging"), templates: map[string]map[string]string{}}
 				input := createTestResourceInput("mongodb", &mongoApi.AtlasConfig{NamingStrategyVersion: tc.version, ClusterName: tc.customName, Adopt: tc.adopt})
 				input.StackParams.Environment = "staging"
 				input.StackParams.ParentEnv = "prod"
-				_, err = ClusterComputeProcessor(ctx, api.Stack{Name: "app-ai-innmind--staging"}, input, collector, pApi.ProvisionParams{
-					Log: log, Provider: provider, ParentStack: &pApi.ParentInfo{StackName: "alphamind-co", FullReference: "/alphamind-co/alphamind-co", ParentEnv: "prod", StackEnv: "staging", UsesResource: true},
+				_, err = ClusterComputeProcessor(ctx, api.Stack{Name: "app-consumer--staging"}, input, collector, pApi.ProvisionParams{
+					Log: log, Provider: provider, ParentStack: &pApi.ParentInfo{StackName: "myexample-co", FullReference: "/myexample-co/myexample-co", ParentEnv: "prod", StackEnv: "staging", UsesResource: true},
 				})
 				return err
 			}, sdk.WithMocks("project", "stack", mocks))
@@ -111,7 +111,7 @@ func TestClusterComputeProcessorParentOutputs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantURI := "mongodb+srv://app-ai-innmind--staging:test-password@" + tc.wantHost + "/app-ai-innmind--staging?retryWrites=true"
+			wantURI := "mongodb+srv://app-consumer--staging:test-password@" + tc.wantHost + "/app-consumer--staging?retryWrites=true"
 			foundURI := false
 			for _, env := range collector.SecretEnvVariables() {
 				if env.Name == "MONGO_URI" {
@@ -124,7 +124,7 @@ func TestClusterComputeProcessorParentOutputs(t *testing.T) {
 			if !foundURI || collector.templates["mongodb"]["uri"] != wantURI {
 				t.Fatal("parent URI did not reach secret environment and resource template")
 			}
-			userKey := "mongodbatlas:index/databaseUser:DatabaseUser/" + tc.wantCluster + "-app-ai-innmind--staging-user"
+			userKey := "mongodbatlas:index/databaseUser:DatabaseUser/" + tc.wantCluster + "-app-consumer--staging-user"
 			user, ok := mocks.inputs[userKey]
 			if !ok || user["projectId"].StringValue() != "project-id" {
 				t.Fatalf("database user not registered against the resolved parent cluster/project: %s", userKey)
