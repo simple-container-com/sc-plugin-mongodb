@@ -179,6 +179,13 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 		}
 	}
 
+	if atlasCfg.DisableDefaultPublicAccess {
+		params.Log.Info(ctx.Context(), "`disableDefaultPublicAccess` is set on cluster %q in stack %q in %q and is now a "+
+			"no-op: public access is off unless `networkConfig.allowAllIps: true` asks for it. The field still decodes, "+
+			"so nothing breaks, but it can be removed from server.yaml.",
+			clusterName, input.StackParams.StackName, input.StackParams.Environment)
+	}
+
 	networkConfig := atlasCfg.NetworkConfig
 	if networkConfig != nil {
 		if networkConfig.PrivateLinkEndpoint != nil {
@@ -211,8 +218,18 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 		}
 	}
 
-	// Preserve the legacy access-list resource unless hardening is explicitly enabled.
+	// Preserve the legacy access-list resource only where it was asked for.
+	// Closed by default — see AllowsPublicAccess in /api.
 	if atlasCfg.AllowsPublicAccess() {
+		// Break-glass, and loud about it. A stack with no fixed egress
+		// address has no better option today, but the warning has to appear
+		// on every provision so "temporarily public" cannot quietly become
+		// the permanent posture again.
+		params.Log.Warn(ctx.Context(), "PUBLIC ACCESS: cluster %q in stack %q in %q is reachable from 0.0.0.0/0 — "+
+			"every address on the internet — because `networkConfig.allowAllIps: true` is set. "+
+			"Replace it with `networkConfig.allowCidrs: [<your egress IP>/32]` as soon as the stack has a fixed "+
+			"outbound address. Atlas database auditing should be on while this entry exists.",
+			clusterName, input.StackParams.StackName, input.StackParams.Environment)
 		params.Log.Info(ctx.Context(), "configure MongoDB Atlas ip access list for cluster %q in stack %q in %q",
 			clusterName, input.StackParams.StackName, input.StackParams.Environment)
 		// sdk.Protect guards against a cross-stack destroy incident.
@@ -223,11 +240,13 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 		// shared allow-all policy for every cluster in the project until
 		// an operator re-adds it manually. This has happened: a short-lived
 		// smoke-test stack sharing an Atlas project with a live staging
-		// cluster removed the entry for both, and the Atlas audit log
-		// attributed it to the Public API key the destroy ran under.
-		// Operators who want to drop the entry on purpose do so with
-		// explicit `pulumi state unprotect` + a `sc destroy` after, matching
-		// how deletionProtection is managed on the cluster itself.
+		// cluster removed the entry for both. Operators who want to drop the
+		// entry on purpose do so with explicit `pulumi state unprotect` + a
+		// `sc destroy` after, matching how deletionProtection is managed on
+		// the cluster itself.
+		//
+		// The same protection is why dropping `allowAllIps` is a migration
+		// rather than an edit: see warnClosedByDefault below.
 		protectOpts := append([]sdk.ResourceOption{}, opts...)
 		protectOpts = append(protectOpts, sdk.Protect(true))
 		_, err := mongodbatlas.NewProjectIpAccessList(ctx, fmt.Sprintf("%s-ip-access-list", clusterName), &mongodbatlas.ProjectIpAccessListArgs{
@@ -239,6 +258,13 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 			return nil, errors.Wrapf(err, "failed to create mongodb ip access list for stack %q", stack.Name)
 		}
 	} else if networkConfig != nil && len(lo.FromPtr(networkConfig.AllowCidrs)) > 0 {
+		// Unchanged from origin/main, duplicate resource name and all: the
+		// loop higher up already creates a `<cluster>-cidr-block-<cidr>` entry
+		// for each of these same CIDRs, so an `allowCidrs` stack carries two
+		// Pulumi resources per CIDR. That duplication pre-dates this change
+		// and is deliberately left alone — dropping this loop would delete a
+		// live access-list resource from every such stack, which is a
+		// migration, and a separate review from closing the default.
 		for _, cidr := range lo.FromPtr(networkConfig.AllowCidrs) {
 			params.Log.Info(ctx.Context(), "configure MongoDB Atlas access cidr %q for cluster %q in stack %q in %q",
 				cidr, clusterName, input.StackParams.StackName, input.StackParams.Environment)
@@ -251,6 +277,8 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 				return nil, errors.Wrapf(err, "failed to create mongodb cidr access from %q for cluster %q", cidr, clusterName)
 			}
 		}
+	} else if !atlasCfg.DeclaresNetworkPosture() {
+		warnClosedByDefault(ctx, params, clusterName, input)
 	}
 
 	ctx.Export(toClusterIdExport(exportClusterName), cluster.ClusterId)
@@ -288,6 +316,35 @@ func Cluster(ctx *sdk.Context, stack api.Stack, input api.ResourceInput, params 
 	out.DbUsers = usersOutput
 
 	return &api.ResourceOutput{Ref: out}, nil
+}
+
+// warnClosedByDefault runs for a cluster whose server.yaml says nothing at all
+// about who may reach it — no allowAllIps, no allowCidrs, no privateLinkEndpoint.
+//
+// For a NEW cluster that is simply the closed default, and there is nothing to
+// do. For a cluster provisioned before the default changed, it is a migration
+// the operator has to finish by hand, and the reason is the sdk.Protect(true)
+// on the access-list entry above: this program no longer declares that
+// resource, so the next provision plans a DELETE for it — and Pulumi refuses
+// to delete a protected resource, failing the update instead of quietly
+// dropping the entry. A cluster cannot therefore be closed by this change
+// alone, and it cannot be opened up by accident either.
+//
+// Both halves of that are deliberate. Failing loudly beats either silently
+// severing a project-level entry other stacks in the same Atlas project share
+// (the comment on the Protect call records one such incident) or silently
+// leaving a cluster the operator now believes is closed open to the internet.
+// So the warning names both ways out rather than picking one.
+func warnClosedByDefault(ctx *sdk.Context, params pApi.ProvisionParams, clusterName string, input api.ResourceInput) {
+	params.Log.Warn(ctx.Context(), "CLOSED BY DEFAULT: cluster %q in stack %q in %q declares no `networkConfig`, so this "+
+		"provision does NOT ask for an Atlas 0.0.0.0/0 access-list entry. A cluster first provisioned by an older "+
+		"version HAS such an entry, created protected, and Pulumi will refuse to delete a protected resource rather "+
+		"than drop it — so this provision fails until you choose. To close the cluster: `pulumi state unprotect` the "+
+		"%q resource, then provision again. To keep it reachable from anywhere: set `networkConfig.allowAllIps: true`, "+
+		"which re-declares the same entry and leaves it in place. To reach it from known addresses only: set "+
+		"`networkConfig.allowCidrs: [<your egress IP>/32]` — and unprotect the old entry, since that does not replace it.",
+		clusterName, input.StackParams.StackName, input.StackParams.Environment,
+		fmt.Sprintf("%s-ip-access-list", clusterName))
 }
 
 func toMongoUriExport(clusterName string) string {

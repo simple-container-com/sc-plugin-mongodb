@@ -84,23 +84,66 @@ Lifted from `simple-container-com/sc-plugin-echo` (the template every
 plugin clones from). See the authoring guide at
 `api/docs/docs/guides/plugin-authoring.md` for the walkthrough.
 
+## Network access
+
+**A cluster is not reachable from the internet unless its `server.yaml` asks for
+it.** That is a change: `networkConfig` used to be optional in the sense that
+leaving it out meant *allow the world* — a cluster became reachable from every
+address on the internet without anybody choosing it. A default is not a decision
+anybody remembers making, and credential theft turns a publicly reachable
+cluster into a read of its contents.
+
+Public access is still available, and it has to be typed out:
+
+```yaml
+networkConfig:
+  allowAllIps: true # every address on the internet; warned about on every provision
+```
+
+The recommended shape names the addresses instead:
+
+```yaml
+networkConfig:
+  allowCidrs: [203.0.113.10/32] # actual application/NAT egress IPs
+```
+
+### Upgrading an existing cluster
+
+A cluster provisioned before this change **has** a `0.0.0.0/0` access-list entry,
+and that entry is created with Pulumi's `protect` flag. So the next `sc provision`
+of a stack with no `networkConfig` does not quietly close the cluster — Pulumi
+refuses to delete a protected resource and **fails the update instead**, with a
+warning naming the three ways out:
+
+| You want | Do this |
+| --- | --- |
+| the cluster closed | `pulumi state unprotect` the `<cluster>-ip-access-list` resource, then provision again |
+| it reachable from anywhere | set `networkConfig.allowAllIps: true` — this re-declares the same entry and leaves it in place |
+| it reachable from known addresses | set `networkConfig.allowCidrs: [...]` **and** unprotect the old entry, since the new entries do not replace it |
+
+Failing loudly is deliberate in both directions. Atlas access-list entries are
+**project-level, not per-cluster**, so two stacks sharing an Atlas project both
+own the same entry and a silent delete would sever it for every cluster in the
+project. The opposite silence — leaving a cluster open that its operator now
+believes is closed — is worse.
+
+PrivateLink's existing unsupported status is unchanged.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
 
 ## Optional Atlas hardening (S-04)
 
-Upgrading with unchanged config preserves the original behavior. Missing
-`networkConfig` still creates the same `<cluster>-ip-access-list` resource with
-`0.0.0.0/0`, including its original properties. Generated service users keep their
+Upgrading with unchanged config preserves the original behavior for everything
+except network access, covered above. Generated service users keep their
 names, passwords, `dbAdmin`/`readWrite` on their database, `read` on `local`, and
-the `oplogUri` template key. No flags are required for existing stacks.
+the `oplogUri` template key.
 
-The following explicit opt-ins are **recommended for new stacks**. Set them in
+The following explicit opt-in is **recommended for new stacks**. Set it in
 the `mongodb-atlas` resource config in `server.yaml`:
 
 ```yaml
-disableDefaultPublicAccess: true
 leastPrivilegeUsers: true
 networkConfig:
   allowCidrs: [203.0.113.10/32] # actual application/NAT egress IPs
@@ -110,15 +153,10 @@ oplogReaders:
 
 | Flag | Opt-in behavior |
 | --- | --- |
-| `disableDefaultPublicAccess` | Stops creating the implicit open access-list entry when `networkConfig` is absent. A top-level scalar flag works with older scalar-only transports. Explicit `networkConfig.allowAllIps: true` still grants public access. |
+| `disableDefaultPublicAccess` | **Deprecated, now a no-op.** It used to stop the implicit open access-list entry being created when `networkConfig` was absent; that entry is no longer created at all. The field still decodes, so a `server.yaml` that sets it keeps working — the plugin logs that it can be removed. |
 | `leastPrivilegeUsers` | Removes `read@local` and `oplogUri` from ordinary users. Only consumers explicitly listed in `oplogReaders` receive oplog credentials and the template key. |
 
-Enabling either flag on an existing stack is an intentional migration. Arrange
-application egress access before removing a managed public entry. If that entry
-is protected by `deletionProtection`, unprotect only its access-list URN before
-removal; keep the project and cluster protected. Access lists are project-wide;
-independently managed entries remain unchanged. Explicit CIDR configuration and
-PrivateLink's existing unsupported status are unchanged.
+Enabling `leastPrivilegeUsers` on an existing stack is an intentional migration.
 
 With `leastPrivilegeUsers: true`, each `oplogReaders` entry must match exactly
 `stack-name/consuming-environment` for both `uses` and `dependencies`. Wildcards

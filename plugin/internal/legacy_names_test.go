@@ -44,6 +44,14 @@ func TestClusterPreserves2025126AlphamindNames(t *testing.T) {
 				cfg := &mongoApi.AtlasConfig{
 					Admins: []string{"vitaly"}, Developers: []string{},
 					InstanceSize: tc.size, Region: "EU_CENTRAL_1", CloudProvider: "AWS",
+					// This test is about NAMES, not network posture. Public
+					// access is no longer the default, so ask for it here
+					// explicitly — otherwise there is no access-list resource
+					// left whose 2025.12.6 name could be pinned, and the
+					// rename protection this test exists for would quietly
+					// stop covering it. `TestDefaultMongoNetworkMatchesOriginMain`
+					// is where the default itself is asserted.
+					NetworkConfig: &mongoApi.AtlasNetworkConfig{AllowAllIps: lo.ToPtr(true)},
 				}
 				if tc.backup != "" {
 					cfg.Backup = &mongoApi.AtlasBackup{Every: "1h", Retention: "24h"}

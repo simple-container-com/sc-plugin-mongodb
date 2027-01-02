@@ -55,8 +55,19 @@ func TestLegacyAndHardenedNetworkDefaultsCrossScalarTransport(t *testing.T) {
 		if err := decodeInputsAs(inputs, got); err != nil {
 			t.Fatal(err)
 		}
-		if got.NetworkConfig != nil || got.AllowsPublicAccess() == disable {
-			t.Fatalf("legacy/scalar default changed: %+v", got)
+		// The scalar still has to cross the bus: a stack that set it early
+		// keeps it in server.yaml, and a transport that rejected or dropped
+		// the field would fail that stack's provision over a field whose only
+		// remaining job is to be ignored.
+		if got.DisableDefaultPublicAccess != disable {
+			t.Fatalf("deprecated scalar lost across the plugin bus: got %v, want %v", got.DisableDefaultPublicAccess, disable)
+		}
+		// And it must not decide anything. This used to assert the opposite —
+		// that the field was the only thing standing between a default
+		// server.yaml and 0.0.0.0/0. Closed is now the default, so neither
+		// value of the field opens the cluster.
+		if got.NetworkConfig != nil || got.AllowsPublicAccess() {
+			t.Fatalf("scalar transport produced a publicly reachable default: %+v", got)
 		}
 	}
 }
