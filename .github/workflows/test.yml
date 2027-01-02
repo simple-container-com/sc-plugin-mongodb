@@ -1,0 +1,57 @@
+name: Test
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [api, plugin]
+        include:
+          - module: plugin
+            flags: -p 1
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+
+    steps:
+      # The plugin's go.mod replaces its API dependency with ../api.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+
+      - name: Limit plugin memory usage
+        if: matrix.module == 'plugin'
+        run: |
+          echo 'GOMAXPROCS=1' >> "$GITHUB_ENV"
+          echo 'GOMEMLIMIT=6GiB' >> "$GITHUB_ENV"
+
+      - id: download
+        run: go mod download
+
+      - run: go vet ${{ matrix.flags }} ./...
+
+      - if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        run: go build ${{ matrix.flags }} ./...
+
+      - if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        run: go test ${{ matrix.flags }} ./...
