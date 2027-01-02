@@ -98,3 +98,34 @@ func TestDeclaresNetworkPosture(t *testing.T) {
 		}
 	}
 }
+
+// TestMayHoldLegacyPublicEntry pins the predicate the closed-by-default warning
+// is gated on. The old default created the 0.0.0.0/0 entry only when
+// `networkConfig` was absent AND `disableDefaultPublicAccess` was unset — the
+// old code read `if c.NetworkConfig == nil && c.DisableDefaultPublicAccess {
+// return false }` before falling through to a nil-receiver AllowsAllIPs() that
+// answered true. So `networkConfig: {}` and the deprecated flag on its own never
+// produced an entry, and a stack in either shape has nothing in its Pulumi state
+// for this provision to collide with. Warning them is false, which is why this
+// is narrower than !DeclaresNetworkPosture().
+func TestMayHoldLegacyPublicEntry(t *testing.T) {
+	yes, no := true, false
+	for name, tc := range map[string]struct {
+		cfg  *AtlasConfig
+		want bool
+	}{
+		"nil config": {nil, false},
+		"no networkConfig, flag unset: the one case":   {&AtlasConfig{}, true},
+		"no networkConfig, deprecated flag set":        {&AtlasConfig{DisableDefaultPublicAccess: true}, false},
+		"empty networkConfig never made an entry":      {&AtlasConfig{NetworkConfig: &AtlasNetworkConfig{}}, false},
+		"empty cidr list is still a networkConfig":     {&AtlasConfig{NetworkConfig: &AtlasNetworkConfig{AllowCidrs: &[]string{}}}, false},
+		"allowAllIps true: declared, nothing to lose":  {&AtlasConfig{NetworkConfig: &AtlasNetworkConfig{AllowAllIps: &yes}}, false},
+		"allowAllIps true beside the deprecated flag":  {&AtlasConfig{DisableDefaultPublicAccess: true, NetworkConfig: &AtlasNetworkConfig{AllowAllIps: &yes}}, false},
+		"allowAllIps false: the decision is on record": {&AtlasConfig{NetworkConfig: &AtlasNetworkConfig{AllowAllIps: &no}}, false},
+		"cidrs declared": {&AtlasConfig{NetworkConfig: &AtlasNetworkConfig{AllowCidrs: &[]string{"203.0.113.10/32"}}}, false},
+	} {
+		if got := tc.cfg.MayHoldLegacyPublicEntry(); got != tc.want {
+			t.Fatalf("%s: MayHoldLegacyPublicEntry() = %v, want %v", name, got, tc.want)
+		}
+	}
+}

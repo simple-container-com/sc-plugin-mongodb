@@ -197,6 +197,26 @@ func (c *AtlasConfig) DeclaresNetworkPosture() bool {
 	return n.AllowAllIps != nil || n.PrivateLinkEndpoint != nil || (n.AllowCidrs != nil && len(*n.AllowCidrs) > 0)
 }
 
+// MayHoldLegacyPublicEntry reports whether a release before the closed default
+// would have created the 0.0.0.0/0 access-list entry for THIS config while the
+// current one does not — i.e. whether the stack's Pulumi state may still hold
+// an entry that the program no longer declares, which is the only situation
+// the closed-by-default warning is about.
+//
+// It is narrower than !DeclaresNetworkPosture(), and deliberately so. The old
+// default fired only when `networkConfig` was absent AND
+// `disableDefaultPublicAccess` was not set; an empty `networkConfig: {}` block,
+// or the deprecated flag on its own, never produced the entry. Warning those
+// stacks that "this provision fails until you choose" is simply false: there is
+// nothing in their state to fail on, and a warning that cries wolf on every
+// provision is a warning operators learn to scroll past.
+func (c *AtlasConfig) MayHoldLegacyPublicEntry() bool {
+	if c == nil || c.AllowsPublicAccess() {
+		return false
+	}
+	return c.NetworkConfig == nil && !c.DisableDefaultPublicAccess
+}
+
 type PrivateLinkEndpoint struct {
 	ProviderName string `json:"providerName" yaml:"providerName"`
 }

@@ -119,11 +119,13 @@ func baseAtlasConfig() *mongoApi.AtlasConfig {
 
 // TestClosedByDefaultWarnsWithAWayOut covers the case that makes this change
 // operationally awkward: an EXISTING cluster whose server.yaml says nothing.
-// Its access-list entry is protected, so the next provision fails rather than
-// deleting it, and the operator can only get past that by choosing. A warning
-// that announced the new default without naming the resource to unprotect
-// would leave them reading Pulumi's refusal with no idea what to do, so the
-// text is asserted, not just its presence.
+// Its access-list entry may or may not be protected — #18 added the protection,
+// so state written by an earlier release has the entry without it and the
+// delete goes through — and the operator can only get past either outcome by
+// choosing. A warning that announced the new default without naming the
+// resource, both outcomes and the project-wide blast radius would leave them
+// acting on a promise that does not hold for their stack, so the text is
+// asserted, not just its presence.
 func TestClosedByDefaultWarnsWithAWayOut(t *testing.T) {
 	log, _ := provisionCluster(t, baseAtlasConfig())
 	warn := log.at("warn")
@@ -136,10 +138,21 @@ func TestClosedByDefaultWarnsWithAWayOut(t *testing.T) {
 		"pulumi state unprotect",               // how to close it
 		"allowAllIps: true",                    // how to keep it open
 		"allowCidrs",                           // how to narrow it
+		"allowAllIps: false",                   // how to record "closed" and silence this
+		"DECIDE BEFORE YOU PROVISION",          // neither outcome is recoverable after the fact
+		"v2026.11.13-815dda7",                  // which release's state is protected
+		"NOT protected",                        // and what happens to state written before it
+		"PROJECT-WIDE",                         // deleting it also cuts off the project's other clusters
 	} {
 		if !strings.Contains(warn, want) {
 			t.Errorf("warning does not mention %q — an operator cannot act on it:\n%s", want, warn)
 		}
+	}
+	// The promise this warning used to make. It holds only for state written by
+	// v2026.11.13-815dda7 or later, and an operator of an older stack who
+	// believes it provisions straight into an outage, so it must not come back.
+	if strings.Contains(warn, "this provision fails until you choose") {
+		t.Errorf("the warning promises the provision will stop, which is false for state written before #18:\n%s", warn)
 	}
 }
 
@@ -196,16 +209,54 @@ func TestDeclaredPostureIsNotWarnedAbout(t *testing.T) {
 func TestDeprecatedDisableFieldIsAnnounced(t *testing.T) {
 	cfg := baseAtlasConfig()
 	cfg.DisableDefaultPublicAccess = true
-	log, _ := provisionCluster(t, cfg)
+	log, protect := provisionCluster(t, cfg)
 
 	info := log.at("info")
 	if !strings.Contains(info, "disableDefaultPublicAccess") || !strings.Contains(info, "no-op") {
 		t.Errorf("the deprecated field was accepted silently:\n%s", info)
 	}
-	// Ignored means ignored: it must not be read as a declared posture, so the
-	// closed-by-default warning still has to fire.
-	if warn := log.at("warn"); !strings.Contains(warn, "CLOSED BY DEFAULT") {
-		t.Errorf("the deprecated field suppressed the closed-by-default warning:\n%s", warn)
+	// Ignored means ignored: it must not open the cluster.
+	for key := range protect {
+		if strings.Contains(key, "-ip-access-list") {
+			t.Errorf("the deprecated field still registered %s", key)
+		}
+	}
+	// But it must NOT draw the migration warning either. A stack that set this
+	// flag never had the 0.0.0.0/0 entry created — the old AllowsPublicAccess
+	// returned false for `networkConfig` absent + the flag set — so there is
+	// nothing in its state for this provision to delete, and telling its
+	// operator to decide before provisioning is crying wolf. Raised by Cre-eD
+	// on #24.
+	if warn := log.at("warn"); strings.Contains(warn, "CLOSED BY DEFAULT") {
+		t.Errorf("warned a stack that never had the entry to begin with:\n%s", warn)
+	}
+	// It is still told that the cluster is closed, at info level, because
+	// otherwise this is the one config shape that hears nothing at all about
+	// who may reach the cluster.
+	if !strings.Contains(info, "closed to the internet") {
+		t.Errorf("the closed posture was not stated at all:\n%s", info)
+	}
+}
+
+// TestEmptyNetworkConfigIsNotWarnedAbout is the other config Cre-eD named:
+// `networkConfig: {}` declares no posture, so the old warning fired on it, but
+// the old default never created the entry for a non-nil networkConfig either.
+// Same reasoning, different shape, and the gate has to cover both.
+func TestEmptyNetworkConfigIsNotWarnedAbout(t *testing.T) {
+	cfg := baseAtlasConfig()
+	cfg.NetworkConfig = &mongoApi.AtlasNetworkConfig{}
+	log, protect := provisionCluster(t, cfg)
+
+	if warn := log.at("warn"); strings.Contains(warn, "CLOSED BY DEFAULT") {
+		t.Errorf("warned an empty networkConfig, which never had the entry:\n%s", warn)
+	}
+	if info := log.at("info"); !strings.Contains(info, "closed to the internet") {
+		t.Errorf("the closed posture was not stated at all:\n%s", info)
+	}
+	for key := range protect {
+		if strings.Contains(key, "-ip-access-list") {
+			t.Errorf("an empty networkConfig registered %s", key)
+		}
 	}
 }
 
@@ -237,10 +288,20 @@ func TestAllowAllCidrIsWarnedAbout(t *testing.T) {
 				cidr,                                // which entry is the problem
 				"allowAllIps: true",                 // what to say if it is meant
 				"allowCidrs: [<your egress IP>/32]", // what to say if it is not
+				"two",                               // and that the switch takes two provisions
+				"rename the existing resource in Pulumi state",
 			} {
 				if !strings.Contains(warn, want) {
 					t.Errorf("warning does not mention %q — an operator cannot act on it:\n%s", want, warn)
 				}
+			}
+			// The advice this warning used to give. Swapping the per-CIDR entry
+			// for the allowAllIps one in a single provision can delete the entry
+			// that was just created, because both carry the same Atlas project
+			// and CIDR — so the bare "say allowAllIps: true instead" must not
+			// come back. Raised by Cre-eD on #24.
+			if strings.Contains(warn, "say `allowAllIps: true` instead") {
+				t.Errorf("the warning advises a one-provision swap that can cut access:\n%s", warn)
 			}
 
 			// Warning, not refusing: the entry is still created, and it is
@@ -285,5 +346,107 @@ func TestNarrowCidrIsNotWarnedAbout(t *testing.T) {
 				t.Errorf("%q was warned about as allow-all:\n%s", cidr, warn)
 			}
 		})
+	}
+}
+
+// TestAllowAllCidrSetIsWarnedAbout closes the gap Cre-eD found in the
+// entry-by-entry check: `0.0.0.0/1` and `128.0.0.0/1` are two ordinary halves
+// and neither is a /0, so isAllowAllCidr passes both and the cluster ends up
+// public with nothing said. The split can be wider than two, and it can be
+// IPv6, so the coverage test is driven through the real provision for each.
+func TestAllowAllCidrSetIsWarnedAbout(t *testing.T) {
+	for name, cidrs := range map[string][]string{
+		"two ipv4 halves":    {"0.0.0.0/1", "128.0.0.0/1"},
+		"four ipv4 quarters": {"0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2"},
+		"out of order":       {"128.0.0.0/1", "0.0.0.0/1"},
+		"with a narrow one":  {"203.0.113.10/32", "0.0.0.0/1", "128.0.0.0/1"},
+		"overlapping":        {"0.0.0.0/1", "64.0.0.0/2", "128.0.0.0/1"},
+		"two ipv6 halves":    {"::/1", "8000::/1"},
+		"padded halves":      {" 0.0.0.0/1 ", "128.0.0.0/1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := baseAtlasConfig()
+			cfg.NetworkConfig = &mongoApi.AtlasNetworkConfig{AllowCidrs: lo.ToPtr(cidrs)}
+			log, protect := provisionCluster(t, cfg)
+
+			warn := log.at("warn")
+			if !strings.Contains(warn, "ALLOW-ALL CIDR SET") {
+				t.Fatalf("%v provisioned without a set-coverage warning; warnings were:\n%s", cidrs, warn)
+			}
+			// Warning, not refusing: every entry the operator asked for is
+			// still created, exactly as for the single allow-all CIDR.
+			var found bool
+			for key := range protect {
+				if strings.Contains(key, "-ip-access-list") {
+					t.Errorf("an allowCidrs stack registered the allowAllIps resource %s", key)
+				}
+				if strings.Contains(key, "ProjectIpAccessList") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("no access-list entry was registered — the warning must not have become a refusal: %v", protect)
+			}
+		})
+	}
+}
+
+// TestNarrowCidrSetIsNotWarnedAbout is its other half. A set warning that fires
+// on CIDRs leaving any address uncovered is worse than no set warning at all:
+// it would fire on the recommended shape, and a warning on the recommended
+// shape is a warning nobody reads.
+func TestNarrowCidrSetIsNotWarnedAbout(t *testing.T) {
+	for name, cidrs := range map[string][]string{
+		"two egress ips":             {"203.0.113.10/32", "198.51.100.7/32"},
+		"one half only":              {"0.0.0.0/1"},
+		"a gap in the middle":        {"0.0.0.0/2", "128.0.0.0/1"},
+		"halves of two families":     {"0.0.0.0/1", "8000::/1"},
+		"almost everything":          {"0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/3"},
+		"malformed beside a narrow":  {"not-a-cidr", "203.0.113.10/32"},
+		"networks but not the space": {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := baseAtlasConfig()
+			cfg.NetworkConfig = &mongoApi.AtlasNetworkConfig{AllowCidrs: lo.ToPtr(cidrs)}
+			log, _ := provisionCluster(t, cfg)
+			if warn := log.at("warn"); strings.Contains(warn, "ALLOW-ALL CIDR") {
+				t.Errorf("%v was warned about as allow-all:\n%s", cidrs, warn)
+			}
+		})
+	}
+}
+
+// TestPaddedCidrIsFlagged: a CIDR with whitespace around it reaches Atlas as
+// written, which Atlas may reject, and it is in the Pulumi resource name too.
+// The plugin does not trim it — that would rename a live resource — so the only
+// correct response is to say so. The second half of Cre-eD's isAllowAllCidr
+// point.
+func TestPaddedCidrIsFlagged(t *testing.T) {
+	cfg := baseAtlasConfig()
+	cfg.NetworkConfig = &mongoApi.AtlasNetworkConfig{AllowCidrs: lo.ToPtr([]string{" 203.0.113.10/32 "})}
+	log, _ := provisionCluster(t, cfg)
+
+	warn := log.at("warn")
+	if !strings.Contains(warn, "PADDED CIDR") {
+		t.Fatalf("a padded CIDR was accepted silently; warnings were:\n%s", warn)
+	}
+	if !strings.Contains(warn, "203.0.113.10/32") {
+		t.Errorf("the warning does not show the intended value:\n%s", warn)
+	}
+	// Flagged, not trimmed: the value Atlas gets is unchanged, so the resource
+	// is not renamed behind the operator's back.
+	if info := log.at("info"); !strings.Contains(info, " 203.0.113.10/32 ") {
+		t.Errorf("the padded value was not provisioned as written:\n%s", info)
+	}
+}
+
+// TestNarrowCidrIsNotPaddingWarned keeps the padding warning off the ordinary
+// case, for the same noise reason as everything else in this file.
+func TestNarrowCidrIsNotPaddingWarned(t *testing.T) {
+	cfg := baseAtlasConfig()
+	cfg.NetworkConfig = &mongoApi.AtlasNetworkConfig{AllowCidrs: lo.ToPtr([]string{"203.0.113.10/32"})}
+	log, _ := provisionCluster(t, cfg)
+	if warn := log.at("warn"); strings.Contains(warn, "PADDED CIDR") {
+		t.Errorf("a clean CIDR was flagged as padded:\n%s", warn)
 	}
 }

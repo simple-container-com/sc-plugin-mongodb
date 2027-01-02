@@ -107,25 +107,53 @@ networkConfig:
   allowCidrs: [203.0.113.10/32] # actual application/NAT egress IPs
 ```
 
+`allowCidrs` is honoured as written — the plugin never narrows or rewrites an
+entry, because that renames the Pulumi resource and so deletes and recreates a
+live access-list entry. It does warn when the list reaches the public posture
+through the narrow field: an entry with a `/0` prefix (`ALLOW-ALL CIDR`), and a
+set that contains no such entry but together covers every address of a family,
+such as `[0.0.0.0/1, 128.0.0.0/1]` (`ALLOW-ALL CIDR SET`). A value with
+whitespace around it is flagged too (`PADDED CIDR`): it is sent to Atlas as
+written, which Atlas may reject.
+
 ### Upgrading an existing cluster
 
-A cluster provisioned before this change **has** a `0.0.0.0/0` access-list entry,
-and that entry is created with Pulumi's `protect` flag. So the next `sc provision`
-of a stack with no `networkConfig` does not quietly close the cluster — Pulumi
-refuses to delete a protected resource and **fails the update instead**, with a
-warning naming the three ways out:
+A cluster provisioned before this change **has** a `0.0.0.0/0` access-list entry
+named `<cluster>-ip-access-list`. This program no longer declares it, so the next
+`sc provision` of a stack with no `networkConfig` plans to **delete** it — and
+what happens then depends on which release last provisioned the stack:
+
+| The entry was created by | What the next provision does |
+| --- | --- |
+| `v2026.11.13-815dda7` or later | Pulumi refuses to delete a protected resource and **fails the update**. The cluster stays reachable and you choose. |
+| any earlier release | The entry is in state **without** `protect`. Nothing stops the delete: the provision **succeeds** and every client not covered by another entry loses access. |
+
+`protect` arrived with the closed-by-default change itself, so a stack that has
+not been provisioned since is in the second row. **Decide before you provision**;
+the plugin cannot read its own Pulumi state during a provision, so its warning
+names both outcomes rather than promising the stop.
 
 | You want | Do this |
 | --- | --- |
-| the cluster closed | `pulumi state unprotect` the `<cluster>-ip-access-list` resource, then provision again |
-| it reachable from anywhere | set `networkConfig.allowAllIps: true` — this re-declares the same entry and leaves it in place |
-| it reachable from known addresses | set `networkConfig.allowCidrs: [...]` **and** unprotect the old entry, since the new entries do not replace it |
+| the cluster closed | `pulumi state unprotect` the `<cluster>-ip-access-list` resource if it is protected, then provision again. The entry is **project-wide** — see below. |
+| it reachable from anywhere | set `networkConfig.allowAllIps: true` — same resource name, same CIDR, so it is re-declared in place and nothing is deleted |
+| it reachable from known addresses | set `networkConfig.allowCidrs: [...]` **and** unprotect the old entry: the new entries are named per-CIDR and do not replace it |
+| closed, on the record, no warning | set `networkConfig.allowAllIps: false` |
 
-Failing loudly is deliberate in both directions. Atlas access-list entries are
-**project-level, not per-cluster**, so two stacks sharing an Atlas project both
-own the same entry and a silent delete would sever it for every cluster in the
-project. The opposite silence — leaving a cluster open that its operator now
-believes is closed — is worse.
+Atlas access-list entries are **project-level, not per-cluster**. Two stacks
+sharing an Atlas project both own the same entry, so unprotecting and deleting
+it cuts off every other cluster in that project too, not just this one — worth
+checking before following the first row. The `protect` flag exists because of
+exactly that: a sibling stack's `sc destroy` severed a live cluster's allow-all
+entry in 2026-11.
+
+Going the other way — from an allow-all CIDR in `allowCidrs` to
+`allowAllIps: true` — is **not** a one-provision edit. The per-CIDR entry and
+`<cluster>-ip-access-list` carry the same Atlas project and the same CIDR, and
+the provider deletes an entry by project and CIDR, so the delete of the old one
+can take the entry just created. Either drop the allow-all entry, provision
+(closed in between), then set `allowAllIps: true` and provision again; or rename
+the existing resource in Pulumi state to `<cluster>-ip-access-list` first.
 
 PrivateLink's existing unsupported status is unchanged.
 
