@@ -37,8 +37,7 @@ import (
 //
 // Deliberately returns nil even on cleanup failures and logs through
 // the plugin's progress Publisher — SC core's sidecar is fire-and-
-// forget on PreDestroy's response (see Phase 1e §3.2 of
-// plugin-authoring.md).
+// forget on PreDestroy's response.
 func DropDatabaseHookFromPlugin(ctx context.Context, publisher *scPlugin.Publisher, req *scpluginv1.PreDestroyRequest) error {
 	// Decode destroy params first — the hook reads params.Environment
 	// to key into stack.Client.Stacks[].

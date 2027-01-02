@@ -30,7 +30,7 @@ names. The project name is `<stack>--<resource>--<env>` (using `parentEnv` when
 present). Cluster names use `TrimStringMiddle(projectName, 21, "--")`: names
 longer than 21 characters become the first 10 characters, `--`, and the last
 10 characters. Keep the resulting hyphens exactly as generated. For example,
-`alphamind-co--mongodb--prod` becomes `alphamind---godb--prod`.
+`myexample-co--mongodb--prod` becomes `myexample---godb--prod`.
 
 Pulumi logical names append `-cluster`, `-<username>-user`, `-ip-access-list`,
 or `-backups-schedule` to that cluster name. The Atlas cluster name uses the
@@ -49,7 +49,7 @@ behavior. Consumers can still read legacy, hash-based, and custom parent exports
   service. The in-tree driver reached into pulumi-aws for SecurityGroup
   + VpcEndpoint; porting that into this plugin would re-import ~200 MB
   of AWS SDK and defeat the extraction. Lands via the Phase 1e PeerInvoke
-  pattern (D8 — see 06-decisions.md) once sc-plugin-aws exists:
+  pattern once sc-plugin-aws exists:
   sc-plugin-mongodb will `PeerInvoke` into sc-plugin-aws's `Provision`
   for the AWS SecurityGroup + VpcEndpoint resources.
 

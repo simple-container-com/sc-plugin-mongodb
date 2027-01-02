@@ -20,7 +20,7 @@ in `simple-container-com/api` per Phase 3+. Full README in README.md.
 - **`cluster.go` deliberately refuses `networkConfig.privateLinkEndpoint`.**
   In-tree, that block reached for pulumi-aws (SecurityGroup + VpcEndpoint).
   Keeping that would re-import ~200 MB of AWS SDK and defeat the
-  extraction. Phase 1e PeerInvoke D8 is the path forward: this plugin
+  extraction. The Phase 1e PeerInvoke pathway is the path forward: this plugin
   will call `sc-plugin-aws.Provision` via `plugin.PeerClient` once
   that peer exists. For now, operators who need PrivateLink stay on
   the pre-plugin SC release.

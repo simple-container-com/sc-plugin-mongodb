@@ -3,8 +3,7 @@
 
 // sc-plugin-mongodb is the Simple Container plugin for MongoDB Atlas,
 // extracted from `pkg/clouds/{mongodb,pulumi/mongodb}` per Phase 3+
-// of forge/docs/design/2026-10-24/sc-plugin-architecture/
-// 07-plugin-first-for-new-clouds.md §8.
+// of the plugin-architecture roadmap.
 //
 // # Shipped scope (v1)
 //
@@ -25,7 +24,7 @@
 //   - PrivateLink + AWS VPC endpoint + MongoDB private link endpoint
 //     service. The in-tree driver pulled pulumi-aws + pulumi-ec2 into
 //     a non-AWS plugin — moving that reintroduces 200 MB. The Phase 1e
-//     PeerInvoke D8 pathway (SCCore callback + BrokerAware) is the
+//     PeerInvoke pathway (SCCore callback + BrokerAware) is the
 //     clean way to broker AWS resources from sc-plugin-aws without a
 //     Go-module dependency. Cluster() refuses `networkConfig.privateLinkEndpoint`
 //     explicitly with a message pointing operators at that gap. Lands
@@ -37,9 +36,8 @@
 // api/pkg/plugin/runtime.NewContext and defers runtime.Settle. Settle
 // drains every RegisterResource goroutine before the RPC response is
 // sent, folding a late-arriving error into the handler's return — the
-// pattern yandex's PR #8 arrived at, now shared library (see
-// forge/docs/design/2026-10-24/sc-plugin-architecture/04-no-destroy-invariant.md
-// Addendums U + V for the cascade this guards against).
+// pattern yandex's PR #8 arrived at, now shared library. It is what
+// keeps a late-arriving error from turning into a destroy cascade.
 package main
 
 import (
@@ -72,7 +70,7 @@ import (
 // variable the ldflag landed on nothing (Go linker silently ignores
 // `-X` against a missing symbol) and the pre-engine load line always
 // read `vmongodb-0.0.1`. See sc-component-backup#38 for the full
-// write-up; roadmap `items/sc-plugin-version-stamp-missing-fleetwide.md`.
+// write-up.
 var version = "dev"
 
 type mongoPlugin struct {
@@ -205,8 +203,8 @@ func (p *mongoPlugin) Provision(ctx context.Context, req *scpluginv1.ProvisionRe
 	// deferred teardown fires, but harvest reads the current export map
 	// which is populated inside mongoInternal.Cluster; so we must run
 	// harvest BEFORE Settle fires (i.e. before this handler returns).
-	// Live-caught 2026-10-31: parent `/forge/infra` had 6 output keys,
-	// all templates, zero plugin resource keys.
+	// Live-caught 2026-10-31: the parent stack had 6 output keys, all
+	// templates, zero plugin resource keys.
 	exports, exportsErr := runtime.HarvestExports(ctx, rctx.Pulumi)
 	if exportsErr != nil {
 		p.progress.Warn("provision", "harvest exports: "+exportsErr.Error())
@@ -250,7 +248,7 @@ func (p *mongoPlugin) ComputeProcess(ctx context.Context, req *scpluginv1.Comput
 	// `<cluster>-database`, etc.). The simplest safe stash is the
 	// known creds only; the URI comes from ClusterComputeProcessor's
 	// published env vars which the caller plugin reads separately
-	// (via slice 1d.7 auto-discover). Peer handlers construct the
+	// (via the auto-discover path). Peer handlers construct the
 	// scoped URI by weaving creds into the cluster's srv string.
 	mongoPeer.StashCreds(req.GetResourceName(), mongoPeer.ClusterCreds{
 		PublicKey:  cfg.PublicKey,
@@ -442,9 +440,8 @@ func (p *mongoPlugin) computeProvider(pctx *sdk.Context, stack api.Stack, req *s
 // Settle drains pending RegisterResource goroutines before the RPC
 // response, but each handler still needs a concrete string for the Urn
 // field of its response, and this is how we pluck one out of a resource
-// ref. ALWAYS add a case here for a new ref type — see
-// forge/docs/design/2026-10-24/sc-plugin-architecture/04-no-destroy-invariant.md
-// Addendum V for the race the default-case fallthrough would reintroduce.
+// ref. ALWAYS add a case here for a new ref type: the default-case
+// fallthrough would otherwise reintroduce the race this guards against.
 func waitForRef(ref any) string {
 	if ref == nil {
 		return ""
@@ -525,10 +522,9 @@ func main() {
 		// headers + goroutine stacks via hashicorp/go-plugin's
 		// logStreamer) through SC core's hclog pipeline. Keeping it at
 		// Warn (the previous value) dropped the only diagnostic ever
-		// emitted on a plugin crash — observed empirically on forge run
-		// 41191832415 (2026-10-31) where the panic header appeared at
-		// Debug but goroutine stacks were truncated by the parent's
-		// own filter.
+		// emitted on a plugin crash — observed empirically on a
+		// 2026-10-31 run where the panic header appeared at Debug but
+		// goroutine stacks were truncated by the parent's own filter.
 		Logger: hclog.New(&hclog.LoggerOptions{
 			Name:   "sc-plugin-mongodb",
 			Level:  hclog.Debug,

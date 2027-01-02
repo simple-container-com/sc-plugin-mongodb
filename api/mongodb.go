@@ -52,9 +52,9 @@ type AtlasConfig struct {
 	// appears when a user writes to it — so this field is purely
 	// advisory on the provider side. It only drives the export.
 	//
-	// Empty by default: pre-slice-1d.3 operator stacks don't set it, no
-	// `-database` export is published, and sibling matchers return "no
-	// match" (safe degradation). Slice 1d scoped-user mint on the
+	// Empty by default: operator stacks that pre-date the field don't
+	// set it, no `-database` export is published, and sibling matchers
+	// return "no match" (safe degradation). The scoped-user mint on the
 	// backup component is the first consumer; operators who want
 	// per-consumer scoped users on their Mongo cluster declare it.
 	Database string `json:"database,omitempty" yaml:"database,omitempty"`

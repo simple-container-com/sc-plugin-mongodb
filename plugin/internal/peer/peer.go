@@ -28,8 +28,7 @@
 // This is the "plugin-process state cache that spans ComputeProcess →
 // PluginInvoke within one subprocess lifetime" model. Alternatives
 // (payload-carries-creds / parent-outputs-via-StackReference / SC-core
-// plumbs-via-header) are listed in the roadmap item
-// sc-components-plugin-peer-invoke.md; this one is picked because:
+// plumbs-via-header) were all considered; this one is picked because:
 //
 //   - It keeps the capability payload minimal (no creds on the wire).
 //   - It requires no api changes beyond what PR #616 shipped.
@@ -39,8 +38,8 @@
 // sibling in `uses:`, mongodb's ComputeProcess hasn't run yet and the
 // cache is empty. The handler returns a diagnosable error naming the
 // cluster + the fix ("declare the mongodb sibling before the backup
-// component in your `uses:` list"). Same ordering caveat as the slice
-// 1d.7 auto-discover path.
+// component in your `uses:` list"). Same ordering caveat as the
+// auto-discover path.
 package peer
 
 import (
@@ -69,7 +68,7 @@ const (
 // clusters routes by this name.
 type MintPayload struct {
 	// Cluster is the mongodb resource name (e.g. "the-mongo",
-	// "forge-infra-mongo"). Must match the mongodb-atlas resource's
+	// "primary-mongo"). Must match the mongodb-atlas resource's
 	// SC Name in the parent stack; the cred cache is keyed by it.
 	Cluster string `json:"cluster"`
 	// Database the scoped user needs access to. Written into the
@@ -80,7 +79,7 @@ type MintPayload struct {
 	// "read" or "readAnyDatabase".
 	RoleName string `json:"roleName"`
 	// ConsumerStack identifies the caller's stack for audit +
-	// username derivation (e.g. "forge-conductor--staging").
+	// username derivation (e.g. "my-service--staging").
 	ConsumerStack string `json:"consumerStack"`
 }
 
