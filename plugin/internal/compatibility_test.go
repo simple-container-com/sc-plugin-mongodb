@@ -26,6 +26,7 @@ type mongoCompatibilityMocks struct {
 func (m *mongoCompatibilityMocks) Call(a sdk.MockCallArgs) (resource.PropertyMap, error) {
 	return a.Args, nil
 }
+
 func (m *mongoCompatibilityMocks) NewResource(a sdk.MockResourceArgs) (string, resource.PropertyMap, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -50,6 +51,7 @@ type compatibilityCollector struct {
 func (c *compatibilityCollector) AddResourceTplExtension(name string, v map[string]string) {
 	c.templates[name] = v
 }
+
 func (c *compatibilityCollector) AddDependencyTplExtension(dep, name string, v map[string]string) {
 	c.templates[dep+"/"+name] = v
 }
@@ -63,6 +65,13 @@ type mongoGraph struct {
 func renderMongoGraph(t *testing.T, run func(*sdk.Context, pApi.ProvisionParams, *compatibilityCollector) error) mongoGraph {
 	t.Helper()
 	mocks := &mongoCompatibilityMocks{inputs: map[string]resource.PropertyMap{}}
+	return renderMongoGraphWith(t, mocks, mocks, run)
+}
+
+// renderMongoGraphWith runs under monitor and reads the inputs recorded in
+// mocks, which monitor may embed.
+func renderMongoGraphWith(t *testing.T, monitor sdk.MockResourceMonitor, mocks *mongoCompatibilityMocks, run func(*sdk.Context, pApi.ProvisionParams, *compatibilityCollector) error) mongoGraph {
+	t.Helper()
 	var collector *compatibilityCollector
 	err := sdk.RunErr(func(ctx *sdk.Context) error {
 		provider, err := mongodbatlas.NewProvider(ctx, "atlas", nil)
@@ -72,12 +81,13 @@ func renderMongoGraph(t *testing.T, run func(*sdk.Context, pApi.ProvisionParams,
 		log := logger.New()
 		collector = &compatibilityCollector{ComputeContextCollector: pApi.NewComputeContextCollector(ctx.Context(), log, "app", "prod"), templates: map[string]map[string]string{}}
 		return run(ctx, pApi.ProvisionParams{Provider: provider, Log: log, ParentStack: &pApi.ParentInfo{StackName: "parent", StackEnv: "prod"}}, collector)
-	}, sdk.WithMocks("project", "stack", mocks))
+	}, sdk.WithMocks("project", "stack", monitor))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return mongoGraph{resources: mocks.inputs, templates: collector.templates, env: collector.EnvVariables(), secrets: collector.SecretEnvVariables()}
 }
+
 func TestDefaultMongoUsersMatchOriginMain(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

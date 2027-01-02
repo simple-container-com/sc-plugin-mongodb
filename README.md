@@ -173,6 +173,20 @@ fallback emitted by this plugin's `/api` module. Upgrade both the config module
 used by SC and the plugin binary to use CIDR and reader lists reliably. The
 legacy missing-network default requires no nested-map transport or JSON payload.
 
+## AWS IAM authentication (optional)
+
+A consumer that runs on AWS can authenticate with its IAM role instead of a
+password. List it under `awsIamConsumers` in the `mongodb-atlas` config:
+
+```yaml
+awsIamConsumers:
+  orders/staging: arn:aws:iam::123456789012:role/orders-staging
+```
+
+Its `MONGO_URI` then has no credentials in it. Both the config module used by SC
+and the plugin binary have to know the field: an older SC drops it and the
+consumer keeps its password. See [docs/aws-iam-auth.md](docs/aws-iam-auth.md).
+
 ## Rotating database passwords
 
 Atlas never returns a user's password, so Pulumi state is the only copy and

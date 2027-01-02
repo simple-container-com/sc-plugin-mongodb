@@ -132,6 +132,10 @@ func dropDatabasesForOutputs(ctx context.Context, stack api.Stack, params api.De
 			log.Warn(ctx, "mongoDbDestroyDatabase: failed to parse service user output %q: %v", key, err)
 			continue
 		}
+		if dbUser.AuthMechanism == awsIamAuthMechanism {
+			log.Warn(ctx, "mongoDbDestroyDatabase: database %q is not dropped: its user authenticates with an IAM role that this process does not have; drop it manually", dbUser.Database)
+			continue
+		}
 		// dbName == userName — set by the compute processor from stack.Name.
 		dbName := dbUser.UserName
 		fullUri := AppendUserPasswordAndDBToMongoUri(dbUser.DbUri, dbUser.UserName, dbUser.Password, dbName)

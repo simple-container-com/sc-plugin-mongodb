@@ -51,6 +51,11 @@ type AtlasConfig struct {
 	// read access to local. That access exposes all databases' writes.
 	OplogReaders []string `json:"oplogReaders,omitempty" yaml:"oplogReaders,omitempty"`
 
+	// AwsIamConsumers maps a consuming "<stack-name>/<environment>" to the ARN of
+	// the IAM role it runs as. A listed consumer authenticates with MONGODB-AWS
+	// and gets a URI without credentials; every other consumer keeps its password.
+	AwsIamConsumers map[string]string `json:"awsIamConsumers,omitempty" yaml:"awsIamConsumers,omitempty"`
+
 	// Database is the per-cluster primary database name. When set, the
 	// cluster exports `<cluster>-database` so sibling resources (e.g. the
 	// sc-component-backup plugin's MatchConsumerToDatabase matcher) can
