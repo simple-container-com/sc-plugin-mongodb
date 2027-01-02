@@ -208,3 +208,82 @@ func TestDeprecatedDisableFieldIsAnnounced(t *testing.T) {
 		t.Errorf("the deprecated field suppressed the closed-by-default warning:\n%s", warn)
 	}
 }
+
+// TestAllowAllCidrIsWarnedAbout covers the hole the closed-by-default change
+// would otherwise leave: `allowCidrs: ["0.0.0.0/0"]` is the public posture
+// written in the narrow field, and before this it provisioned with nothing but
+// an info line saying a CIDR was allowed. It is still honoured — so the test
+// also pins that it is honoured — but it must be loud, and the spellings an
+// operator can write are not limited to the two literals, so each is driven
+// through the real provision rather than through isAllowAllCidr alone.
+func TestAllowAllCidrIsWarnedAbout(t *testing.T) {
+	for name, cidr := range map[string]string{
+		"ipv4":                "0.0.0.0/0",
+		"ipv6":                "::/0",
+		"ipv6 padded":         "0000:0000:0000:0000:0000:0000:0000:0000/0",
+		"address with a /0":   "198.51.100.7/0",
+		"surrounded by space": " 0.0.0.0/0 ",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := baseAtlasConfig()
+			cfg.NetworkConfig = &mongoApi.AtlasNetworkConfig{AllowCidrs: lo.ToPtr([]string{cidr})}
+			log, protect := provisionCluster(t, cfg)
+
+			warn := log.at("warn")
+			if !strings.Contains(warn, "ALLOW-ALL CIDR") {
+				t.Fatalf("%q provisioned without an allow-all warning; warnings were:\n%s", cidr, warn)
+			}
+			for _, want := range []string{
+				cidr,                                // which entry is the problem
+				"allowAllIps: true",                 // what to say if it is meant
+				"allowCidrs: [<your egress IP>/32]", // what to say if it is not
+			} {
+				if !strings.Contains(warn, want) {
+					t.Errorf("warning does not mention %q — an operator cannot act on it:\n%s", want, warn)
+				}
+			}
+
+			// Warning, not refusing: the entry is still created, and it is
+			// still the unprotected per-CIDR resource rather than the
+			// protected `-ip-access-list` one. Both halves are what the
+			// warning tells the operator, so both are asserted.
+			var found bool
+			for key, isProtected := range protect {
+				if strings.Contains(key, "-ip-access-list") {
+					t.Errorf("an allowCidrs stack registered the allowAllIps resource %s", key)
+				}
+				if strings.Contains(key, "ProjectIpAccessList") {
+					found = true
+					if isProtected {
+						t.Errorf("%s is protected, but the warning tells the operator it is not", key)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("no access-list entry was registered at all — the warning must not have become a refusal: %v", protect)
+			}
+		})
+	}
+}
+
+// TestNarrowCidrIsNotWarnedAbout is the other half: a warning that fires on a
+// /32 is noise, and noise is how the allow-all case stops being read. The
+// malformed case is here because parsing is now in the path — a CIDR Atlas will
+// reject must still reach Atlas to be rejected there, not die in a warning.
+func TestNarrowCidrIsNotWarnedAbout(t *testing.T) {
+	for name, cidr := range map[string]string{
+		"ipv4 host":    "203.0.113.10/32",
+		"ipv4 network": "203.0.113.0/24",
+		"ipv6 network": "2001:db8::/32",
+		"malformed":    "not-a-cidr",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := baseAtlasConfig()
+			cfg.NetworkConfig = &mongoApi.AtlasNetworkConfig{AllowCidrs: lo.ToPtr([]string{cidr})}
+			log, _ := provisionCluster(t, cfg)
+			if warn := log.at("warn"); strings.Contains(warn, "ALLOW-ALL CIDR") {
+				t.Errorf("%q was warned about as allow-all:\n%s", cidr, warn)
+			}
+		})
+	}
+}
