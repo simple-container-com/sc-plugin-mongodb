@@ -1,3 +1,4 @@
-# Default reviewer for every change in this template repo. Replace with
-# @<cloud>-team when forking for a specific cloud.
-* @simple-container-com/plugin-authors
+# Every change needs a review from one of these owners. On a pattern with
+# several owners, GitHub accepts an approval from any one of them. How many
+# approvals a pull request needs is set in the ruleset on the main branch.
+*                                       @Cre-eD @smecsia @universe-ops @Laboratory
